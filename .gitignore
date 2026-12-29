@@ -1,0 +1,17 @@
+bin/
+obj/
+
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+*.dll
+*.pdb
+*.log
+*.zip
+
+Thumbs.db
+Desktop.ini
+.DS_Store
