@@ -104,7 +104,7 @@ namespace CoopTool
                         hint.transform.position = top.transform.position * 2 - labels[1].transform.position;
                     }
                     var key = NSP.PCPlayingKeyViewer.BuildActionKeyText(chat, InputManager.Instance.InputType);
-                    hint.text = key + " " + Word(LocalizationManager.CurrentLanguage);
+                    hint.text = key + " " + Word(Plugin.Language);
                     hint.gameObject.SetActive(!string.IsNullOrEmpty(key) && top.gameObject.activeInHierarchy);
                     return;
                 }

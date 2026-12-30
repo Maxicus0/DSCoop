@@ -1,4 +1,5 @@
 using System;
+using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -16,6 +17,12 @@ namespace CoopTool
         static readonly System.Collections.Generic.Dictionary<byte, (ChatBubble_UI Bubble, Transform Target)> bubbles = new();
 
         static ChatBubble_UI ownBubble;
+
+        static readonly System.Collections.Generic.Dictionary<byte, int> latest = new();
+        static int heard;
+        static bool warned, noArabic;
+
+        static bool HasDSTranslator => IL2CPPChainloader.Instance.Plugins.ContainsKey("local.dstranslator");
 
         internal static bool Speaking => ownBubble != null && ownBubble.gameObject.activeInHierarchy;
 
@@ -65,6 +72,8 @@ namespace CoopTool
 
         internal static void Update(bool connected)
         {
+            try { Translator.Update(); }
+            catch (Exception e) { Plugin.Logger.LogWarning("Showing a translation: " + e); }
             var keyboard = Keyboard.current;
             var player = PlayerMovement.Instance;
             if (!connected || player == null) { if (open) Shut(); return; }
@@ -119,20 +128,58 @@ namespace CoopTool
 
         internal static void Hear(Line line, Transform target)
         {
-            Window.LoadFontsFor(line.Text);
-            var words = line.Text.Replace('<', '‹').Replace('>', '›').Replace('{', '(').Replace('}', ')');
-            if (line.Typed) SideLog.Add($"{Names.Of(line.From)}: {words}", 12);
-            if (target != null && PlayerMovement.Instance != null &&
-                PlayerMovement.Instance.TryGetPlayerChatRoomRequiredObjects(out var room))
+            var words = Safe(line.Text);
+            int entry = line.Typed ? SideLog.Add($"{Names.Of(line.From)}: {words}", 12) : 0;
+            int number = latest[line.From] = ++heard;
+            Bubble(line, words, target);
+            if (line.Typed && Plugin.Translate.Value) Translate(line, target, entry, number);
+        }
+
+        static void Translate(Line line, Transform target, int entry, int number)
+        {
+            var name = Names.Of(line.From);
+            var asked = Plugin.TargetLanguage.Value;
+            var language = Translator.Target(asked, HasDSTranslator);
+            if (!noArabic && language == "en" && asked.Trim().StartsWith("ar", StringComparison.OrdinalIgnoreCase))
             {
-                Left(line.From);
-                var bubble = room.SetChatBubbleBlack(words, target, new Vector2(line.X, line.Y),
-                    Mathf.Clamp(line.Wait, 1, 10), null);
-                if (bubble != null) { bubbles[line.From] = (bubble, target); return; }
+                noArabic = true;
+                SideLog.Add("Arabic needs the DSTranslator mod. Translating into English.", 12);
+                Plugin.Logger.LogWarning("TargetLanguage is Arabic, but DSTranslator is not installed: using English.");
             }
+            Translator.Ask(line.Text, language, translated =>
+            {
+                var words = Safe(translated);
+                if (Plugin.ShowOriginal.Value) words = $"{words} ({Safe(line.Text)})";
+                SideLog.Change(entry, $"{name}: {words}", 12);
+                if (latest.TryGetValue(line.From, out var newest) && newest == number) Bubble(line, words, target);
+            }, e =>
+            {
+                if (warned) return;
+                warned = true;
+                Plugin.Logger.LogWarning("Translation failed (further failures are not logged): " + e.Message);
+            });
+        }
+
+        static string Safe(string words) => words.Replace('<', '‹').Replace('>', '›').Replace('{', '(').Replace('}', ')');
+
+        static void Bubble(Line line, string words, Transform target)
+        {
+            Window.LoadFontsFor(words);
+            if (target == null || !target.gameObject.activeInHierarchy || PlayerMovement.Instance == null ||
+                !PlayerMovement.Instance.TryGetPlayerChatRoomRequiredObjects(out var room)) return;
+            Close(line.From);
+            var bubble = room.SetChatBubbleBlack(words, target, new Vector2(line.X, line.Y),
+                Mathf.Clamp(line.Wait, 1, 10), null);
+            if (bubble != null) bubbles[line.From] = (bubble, target);
         }
 
         internal static void Left(byte id)
+        {
+            latest.Remove(id);
+            Close(id);
+        }
+
+        static void Close(byte id)
         {
             if (!bubbles.Remove(id, out var old) || old.Bubble == null || old.Target == null) return;
             var stick = old.Bubble.GetComponent<StickTarget>();
@@ -143,7 +190,8 @@ namespace CoopTool
         {
             if (open) Shut();
             Window.Hide();
-            foreach (var id in new System.Collections.Generic.List<byte>(bubbles.Keys)) Left(id);
+            foreach (var id in new System.Collections.Generic.List<byte>(bubbles.Keys)) Close(id);
+            latest.Clear();
         }
     }
 }

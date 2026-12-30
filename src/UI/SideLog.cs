@@ -10,18 +10,34 @@ namespace CoopTool
         const int Most = 6;
         const float Width = 300, Edge = 12, Top = 34;
 
-        static readonly List<(string Text, float Until)> lines = new();
+        static readonly List<(int Id, string Text, float Until)> lines = new();
+        static int added;
         static GameObject root;
         static RectTransform panel;
         static TextMeshProUGUI body, title;
 
-        internal static void Add(string words, float seconds)
+        internal static int Add(string words, float seconds)
         {
-            if (string.IsNullOrWhiteSpace(words)) return;
+            if (string.IsNullOrWhiteSpace(words)) return 0;
             Window.LoadFontsFor(words);
-            lines.Add((words.Trim(), Time.unscaledTime + Mathf.Max(seconds, 12)));
+            lines.Add((++added, words.Trim(), Time.unscaledTime + Mathf.Max(seconds, 12)));
             if (lines.Count > Most) lines.RemoveAt(0);
             Draw();
+            return added;
+        }
+
+        internal static void Change(int id, string words, float seconds)
+        {
+            int at = lines.FindIndex(l => l.Id == id);
+            if (at < 0) return;
+            Window.LoadFontsFor(words);
+            lines[at] = (id, words.Trim(), Time.unscaledTime + seconds);
+            Draw();
+        }
+
+        internal static void Remove(int id)
+        {
+            if (lines.RemoveAll(l => l.Id == id) > 0) Draw();
         }
 
         internal static void Update()
@@ -43,7 +59,7 @@ namespace CoopTool
             var text = "";
             foreach (var line in lines) text += (text.Length > 0 ? "\n" : "") + line.Text;
             body.text = text;
-            float high = body.GetPreferredValues(text, Width - 2 * Edge, 0).y;
+            float high = body.GetPreferredValues(body.text, Width - 2 * Edge, 0).y;
             panel.sizeDelta = new Vector2(Width, high + Top + Edge);
         }
 

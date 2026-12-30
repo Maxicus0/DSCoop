@@ -64,7 +64,7 @@ namespace CoopTool
                 Hits.Dealt(new Hit
                 {
                     Scene = SceneManager.GetActiveScene().name, Target = Monsters.Name(monster), X = at.x, Y = at.y,
-                    Anim = now, From = s.Reported
+                    Anim = now, From = s.Reported, Id = Mobs.IdOf(monster)
                 });
                 s.Reported = notable ? now : 0;
             }

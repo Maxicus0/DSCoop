@@ -17,6 +17,7 @@ namespace CoopTool
         static float alone, still;
         static Animator posed;
         static SpriteRenderer hidden;
+        static readonly System.Collections.Generic.List<SpriteRenderer> hiddenParts = new();
         static Vector3 fell;
         static int death;
 
@@ -35,6 +36,8 @@ namespace CoopTool
                 fell = player.transform.position;
                 hidden = player.sr;
             }
+            foreach (var part in player.GetComponentsInChildren<SpriteRenderer>(true))
+                if (part.enabled) { part.enabled = false; hiddenParts.Add(part); }
             hidden.enabled = false;
             var offset = player.transform.position - player.sr.transform.position;
             player.transform.position = new Vector3(friend.X + offset.x, friend.Y + offset.y, fell.z);
@@ -121,6 +124,7 @@ namespace CoopTool
                 return;
             }
             alone = 0;
+            Health.Show(friend.Health);
             Lure();
             var camera = CameraMovement.Instance;
             var ghost = ghostOf(watching);
@@ -133,10 +137,14 @@ namespace CoopTool
         {
             var screen = held;
             held = null;
+            if (screen != null) Health.Restore();
             if (hidden != null)
             {
                 hidden.enabled = true;
                 hidden = null;
+                foreach (var part in hiddenParts)
+                    if (part != null) part.enabled = true;
+                hiddenParts.Clear();
                 if (PlayerMovement.Instance != null) PlayerMovement.Instance.transform.position = fell;
             }
             if (posed != null) posed.speed = 1;

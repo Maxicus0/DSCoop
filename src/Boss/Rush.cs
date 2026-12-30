@@ -11,7 +11,7 @@ namespace CoopTool
 {
     static class Rush
     {
-        const string Room = "BossRushRoom";
+        internal const string Room = "BossRushRoom";
         const float Wait = 30;
 
         internal static Action<Invite> Ask;
@@ -19,6 +19,9 @@ namespace CoopTool
         internal static bool Hosting;
 
         internal static float Toughness { get; private set; } = 1;
+
+        const float PerExtraPlayer = 0.8f;
+        static float ToughnessFor(int players) => 1 + PerExtraPlayer * (players - 1);
 
         internal static bool Together { get; private set; }
         internal static bool Leader { get; private set; }
@@ -83,7 +86,7 @@ namespace CoopTool
             {
                 Id = ++invites, Key = key, Theme = theme,
                 Level = levels.TryGetValue(id, out var level) ? level : -1,
-                Toughness = 1.8f
+                Toughness = ToughnessFor(1 + link.Players.Count)
             };
             mine = invite;
             waiting.Clear();
@@ -136,6 +139,7 @@ namespace CoopTool
         {
             var invite = mine.Value;
             invite.Go = true;
+            invite.Toughness = ToughnessFor(1 + link.Players.Count);
             Ask?.Invoke(invite);
             mine = null;
             HidePanel();
@@ -180,6 +184,7 @@ namespace CoopTool
                     }
                     Toughness = Mathf.Clamp(invite.Toughness, 1, 10);
                     SharedClear.Finish();
+                    SkipVote.Reset();
                     Together = true;
                     Leader = Hosting;
                     if (!Hosting) Unlock(teleporter);
@@ -287,7 +292,7 @@ namespace CoopTool
 
         static void HidePanel()
         {
-            if (!Chat.Open) Window.Hide();
+            Prompt.Hide();
         }
 
         static void Cancel()
@@ -337,19 +342,24 @@ namespace CoopTool
             else if (waiting.Count == 0 && (SharedClear.Ready || now >= until)) { Go(); return; }
             else if (now >= until) { Cancel(); Say("No answer", 4); return; }
 
-            if (now < redraw || Chat.Open) return;
+            if (now < redraw) return;
             redraw = now + 1;
             int left = Mathf.CeilToInt(until - now);
-            var language = I2.Loc.LocalizationManager.CurrentLanguage ?? "";
-            var (join, waiting_, accept, decline, cancel) =
+            var (join, waiting_, accept, decline, cancel) = Words();
+            if (theirs != null && accepted) Prompt.Show($"{waiting_}  ({left})", ("N", cancel));
+            else if (theirs != null) Prompt.Show($"{join}  ({left})", ("Y", accept), ("N", decline));
+            else Prompt.Show($"{waiting_}  ({left})", ("N", cancel));
+        }
+
+        internal static (string Join, string Waiting, string Accept, string Decline, string Cancel) Words()
+        {
+            var language = Plugin.Language;
+            return
                 language.StartsWith("Russian") ? ("Босс-раш?", "Ждём игроков...", "Принять", "Отклонить", "Отмена") :
                 language.StartsWith("Korean") ? ("보스 러시?", "다른 플레이어를 기다리는 중...", "수락", "거절", "취소") :
                 language.StartsWith("Japanese") ? ("ボスラッシュ？", "他のプレイヤーを待っています...", "参加", "断る", "キャンセル") :
                 language.StartsWith("Chinese") ? ("Boss Rush？", "等待其他玩家...", "接受", "拒绝", "取消") :
                 ("Boss rush?", "Waiting for the others...", "Accept", "Decline", "Cancel");
-            if (theirs != null && accepted) Window.Prompt($"{waiting_}  ({left})", ("N", cancel));
-            else if (theirs != null) Window.Prompt($"{join}  ({left})", ("Y", accept), ("N", decline));
-            else Window.Prompt($"{waiting_}  ({left})", ("N", cancel));
         }
 
         internal static void Clear()

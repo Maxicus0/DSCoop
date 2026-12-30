@@ -19,7 +19,6 @@ namespace CoopTool
         static TextMeshProUGUI message;
         static readonly Image[] icons = new Image[2];
         static readonly TextMeshProUGUI[] words = new TextMeshProUGUI[2];
-        static readonly TMP_Text[] hints = new TMP_Text[3];
 
         internal static string Text => field != null ? field.text : "";
 
@@ -60,7 +59,6 @@ namespace CoopTool
 
         internal static void Type()
         {
-            HideHints();
             Build(true);
             field.gameObject.SetActive(true);
             keys.gameObject.SetActive(true);
@@ -71,7 +69,6 @@ namespace CoopTool
 
         internal static void Show(string words)
         {
-            HideHints();
             LoadFontsFor(words);
             Build(false);
             field.gameObject.SetActive(false);
@@ -91,7 +88,6 @@ namespace CoopTool
 
         internal static void Hide()
         {
-            HideHints();
             if (root == null) return;
             if (field != null) field.DeactivateInputField();
             root.SetActive(false);
@@ -186,109 +182,9 @@ namespace CoopTool
             return frame;
         }
 
-        static TMP_SpriteAsset Pictures()
-        {
-            foreach (var viewer in Resources.FindObjectsOfTypeAll<NSP.PCPlayingKeyViewer>())
-            {
-                if (viewer == null) continue;
-                var labels = Controls.Labels(viewer);
-                if (labels.Count > 0) return labels[0].spriteAsset;
-            }
-            return null;
-        }
-
-        static string Key(string path, string name)
-        {
-            var picture = NSP.PCPlayingKeyViewer.BuildKeyText(path, (InputManager.GameInputType)1);
-            return string.IsNullOrEmpty(picture) ? name : picture;
-        }
-
-        internal static void Prompt(string question, params (string Key, string Word)[] answers)
-        {
-            try { if (AsHints(question, answers)) return; }
-            catch (Exception e) { Plugin.Logger.LogWarning("Prompt as hints: " + e.Message); }
-            var words = question;
-            foreach (var (key, word) in answers) words += "  {" + key + "} " + word;
-            Panel(words);
-        }
-
-        static bool AsHints(string question, (string Key, string Word)[] answers)
-        {
-            TMP_Text model = null;
-            foreach (var viewer in Resources.FindObjectsOfTypeAll<NSP.PCPlayingKeyViewer>())
-            {
-                if (viewer == null || !viewer.gameObject.activeInHierarchy) continue;
-                var labels = Controls.Labels(viewer);
-                if (labels.Count > 0 && labels[0].gameObject.activeInHierarchy) { model = labels[0]; break; }
-            }
-            if (model == null) return false;
-            var canvas = model.GetComponentInParent<Canvas>();
-            if (canvas == null) return false;
-            Hide();
-            var home = canvas.rootCanvas.transform;
-
-            Place(0, model, home, question, new Vector2(0.5f, 0.5f), 0, 0.27f);
-            for (int i = 0; i < answers.Length && i < 2; i++)
-            {
-                var (key, word) = answers[i];
-                var text = Key("<Keyboard>/" + key.ToLowerInvariant(), key) + " " + word;
-                bool alone = answers.Length == 1;
-                var pivot = new Vector2(alone ? 0.5f : i == 0 ? 1 : 0, 0.5f);
-                Place(i + 1, model, home, text, pivot, alone ? 0 : i == 0 ? -20 : 20, 0.21f);
-            }
-            return true;
-        }
-
-        static void Place(int at, TMP_Text model, Transform home, string words, Vector2 pivot, float x, float height)
-        {
-            var label = hints[at];
-            if (label == null || label.transform.parent != home)
-            {
-                if (label != null) UnityEngine.Object.Destroy(label.gameObject);
-                label = hints[at] = UnityEngine.Object.Instantiate(model.gameObject, home).GetComponent<TMP_Text>();
-                label.gameObject.name = "CoopPrompt" + at;
-                foreach (var translator in label.GetComponents<Localize>()) UnityEngine.Object.Destroy(translator);
-            }
-            var rect = label.rectTransform;
-            var own = model.transform.lossyScale;
-            var outer = home.lossyScale;
-            rect.localScale = new Vector3(own.x / outer.x, own.y / outer.y, 1);
-            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, height);
-            rect.pivot = pivot;
-            rect.anchoredPosition = new Vector2(x, 0);
-            label.alignment = pivot.x == 0 ? TextAlignmentOptions.Left : pivot.x == 1 ? TextAlignmentOptions.Right : TextAlignmentOptions.Center;
-            label.enableWordWrapping = false;
-            label.richText = true;
-            label.text = words;
-            rect.sizeDelta = new Vector2(label.preferredWidth, model.rectTransform.rect.height);
-            label.gameObject.SetActive(true);
-        }
-
-        static void HideHints()
-        {
-            foreach (var label in hints)
-                if (label != null) label.gameObject.SetActive(false);
-        }
-
-        static void Panel(string words)
-        {
-            var plain = words.Replace("{Y}", "Y").Replace("{N}", "N");
-            Show(plain);
-            try
-            {
-                var pictures = Pictures();
-                if (pictures == null) return;
-                var text = words.Replace("{Y}", Key("<Keyboard>/y", "Y")).Replace("{N}", Key("<Keyboard>/n", "N"));
-                message.spriteAsset = pictures;
-                message.richText = true;
-                message.text = text;
-            }
-            catch (Exception e) { Plugin.Logger.LogWarning("Key pictures: " + e.Message); }
-        }
-
         static void ShowKeys()
         {
-            var language = LocalizationManager.CurrentLanguage ?? "";
+            var language = Plugin.Language;
             var (send, cancel) =
                 language.StartsWith("Russian") ? ("Отправить", "Отмена") :
                 language.StartsWith("Korean") ? ("보내기", "취소") :

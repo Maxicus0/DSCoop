@@ -276,7 +276,7 @@ namespace CoopTool
             prompt.gameObject.SetActive(true);
             var icon = InputManager.Instance != null
                 ? NSP.PCPlayingKeyViewer.BuildActionKeyText(key, InputManager.Instance.InputType) : "";
-            var words = icon + " " + Word(I2.Loc.LocalizationManager.CurrentLanguage ?? "", shared);
+            var words = icon + " " + Word(Plugin.Language, shared);
             if (words != prompted)
             {
                 prompted = words;

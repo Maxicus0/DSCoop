@@ -98,7 +98,7 @@ namespace CoopTool
                 throw new InvalidOperationException("a shared clear may still count, not patched: " + string.Join(", ", missing));
         }
 
-        static bool Solo() => !Rush.Together;
+        static bool Solo() => !Rush.Together && !DuelHealth.Active;
 
         static Heroes HeroesOf(UnlockManager manager)
         {

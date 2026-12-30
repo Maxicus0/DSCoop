@@ -22,6 +22,7 @@ namespace CoopTool
         bool wasConnected;
         string lastScene;
         float searchNote;
+        int joiningLine, dots;
         double nextSend;
         readonly Frames frames = new();
         const string RushRoomScene = "BossRushRoom";
@@ -48,6 +49,8 @@ namespace CoopTool
             }
             Chat.Update(link != null && link.Connected);
             Rush.Update(link != null && link.Connected);
+            Duel.Update();
+            Dummies.Update(link);
             Room.Update();
             Controls.Hint(link != null && link.Connected);
             Pause.Connected = link != null && link.Connected;
@@ -76,14 +79,21 @@ namespace CoopTool
             link.Poll(Environment.TickCount64);
             Attacks.Due();
             Bomber.Update();
+            SkipVote.Update();
             Load.Add(Load.Network, polled);
             Load.Report();
             ShowAddresses();
             Sounds.Update();
-            if (searchNote > 0 && !link.Connected && Time.unscaledTime >= searchNote)
+            if (searchNote > 0 && !link.Connected)
             {
-                searchNote = 0;
-                Say("Host not found. Copy the host's IP, then press F7", 10);
+                if (Time.unscaledTime >= searchNote)
+                {
+                    Close();
+                    Say("Host not found. Press F7 to try again", 10);
+                    return;
+                }
+                int now = 1 + (int)(Time.unscaledTime * 2) % 3;
+                if (now != dots) SideLog.Change(joiningLine, "Joining" + new string('.', dots = now), 12);
             }
             if (link.Connected != wasConnected)
             {
@@ -118,10 +128,10 @@ namespace CoopTool
                 foreach (var network in addresses.Result)
                 {
                     Plugin.Logger.LogInfo($"My address: {network.Address} ({network.Network})");
-                    own += $"  {network.Address}";
+                    own += $"\n{network.Address}";
                 }
             addresses = null;
-            if (!link.Connected) Say("Hosting." + own + Plugin.Warning, 10);
+            if (!link.Connected) Say("Hosting" + own + (Plugin.Warning.Length > 0 ? "\n" + Plugin.Warning.Trim() : ""), 10);
         }
 
         void LateUpdate()
@@ -131,6 +141,7 @@ namespace CoopTool
             var player = PlayerMovement.Instance;
             var sr = player != null ? player.sr : null;
             if (link == null || !link.Connected || sr == null) { Hide(); return; }
+            Duel.Pose();
 
             var scene = SceneManager.GetActiveScene().name;
             if (scene != lastScene)
@@ -144,6 +155,7 @@ namespace CoopTool
             long began = Load.Now;
             Moves.Watch();
             Mobs.Update(link);
+            Hits.Update();
             Attacks.Update();
             Waves.Update();
             Casts.Update();
@@ -156,7 +168,7 @@ namespace CoopTool
                 nextSend = now + 0.033;
                 var at = sr.transform.position;
                 began = Load.Now;
-                link.Send(new State { Time = now, X = at.x, Y = at.y, Scene = scene, Down = Spectate.Down, Head = head, Name = Names.Clean(Plugin.Nickname.Value), Parts = Spectate.Luring ? Array.Empty<Part>() : looks.Parts(sr, frames) });
+                link.Send(new State { Time = now, X = at.x, Y = at.y, Scene = scene, Down = Spectate.Down, Training = Dummies.Stay, Health = Spectate.Down ? Array.Empty<byte>() : Health.Read(), Head = head, Name = Names.Clean(Plugin.Nickname.Value), Parts = Spectate.Luring ? Array.Empty<Part>() : looks.Parts(sr, frames) });
                 Load.Add(Load.Own, began);
             }
 
@@ -179,6 +191,7 @@ namespace CoopTool
                 ghost.Draw(pair.Key, from, to, between, sr, frames, link);
                 ghost.Head = Mathf.Min(from.Head, 3);
             }
+            Duel.Fight(Body);
             ShowNames(sr, head, layer, front);
             Load.Add(Load.Others, began);
         }
@@ -249,6 +262,7 @@ namespace CoopTool
             bool joining = Room.Guest && id == 0;
             if (joining) Records.Guest = true;
             if (!joining) unnamed.Add(id);
+            if (searchNote > 0) SideLog.Change(joiningLine, "Joined", 6);
             searchNote = 0;
             Records.SendAll();
             Room.Resend();
@@ -258,6 +272,7 @@ namespace CoopTool
         {
             Plugin.Logger.LogInfo($"P{id + 1} left.");
             Rush.Left(id);
+            Duel.Left(id);
             Chat.Left(id);
             Status.Left(id);
             if (ghosts.Remove(id, out var ghost)) ghost.Destroy();
@@ -302,8 +317,15 @@ namespace CoopTool
                 link.CrowdArrived = Mobs.Arrived;
                 link.SummonArrived = Summons.Arrived;
                 Summons.Use(link);
-                link.CueArrived = Bomber.Arrived;
+                link.CueArrived = cue =>
+                {
+                    if (Duel.Owns(cue.Kind)) Duel.Arrived(cue);
+                    else if (cue.Kind is SkipVote.Pressed or SkipVote.Finished or SkipVote.Declined) SkipVote.Arrived(cue);
+                    else Bomber.Arrived(cue);
+                };
                 Bomber.Use(link);
+                SkipVote.Use(link);
+                Duel.Use(link);
                 link.CastArrived = Casts.Arrived;
                 Casts.Use(link);
                 link.AttackArrived = Attacks.Arrived;
@@ -344,13 +366,14 @@ namespace CoopTool
                 Plugin.Logger.LogInfo(host ? "Hosting on UDP port " + port : "Looking for the host on UDP port " + port);
                 if (host)
                 {
-                    Say("Hosting." + Plugin.Warning, 10);
-                    addresses = System.Threading.Tasks.Task.Run(Link.Networks);
+                                        addresses = System.Threading.Tasks.Task.Run(Link.Networks);
                 }
                 else
                 {
                     if (Plugin.Warning.Length > 0) Say(Plugin.Warning.Trim(), 8);
                     searchNote = Time.unscaledTime + 8;
+                    joiningLine = SideLog.Add("Joining...", 12);
+                    dots = 3;
                 }
             }
             catch (Exception e)
@@ -364,8 +387,11 @@ namespace CoopTool
         void Close()
         {
             Spectate.Close();
+            Duel.Use(null);
+            Health.Forget();
             Summons.Use(null);
             Bomber.Use(null);
+            SkipVote.Use(null);
             Casts.Use(null);
             Attacks.Use(null);
             Homing.Use(null);
@@ -397,6 +423,7 @@ namespace CoopTool
             hostLost = false;
             wasConnected = false;
             frames.Clear();
+            if (searchNote > 0) SideLog.Remove(joiningLine);
             searchNote = 0;
             Moves.Clear();
             Status.Clear();

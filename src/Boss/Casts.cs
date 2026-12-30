@@ -85,7 +85,6 @@ namespace CoopTool
             return best;
         }
 
-
         [HarmonyPatch(typeof(Plant), "MakePoisonSpace")]
         [HarmonyPrefix]
         static bool Puddling(Plant __instance, out Vector3? __state)
@@ -125,7 +124,6 @@ namespace CoopTool
             return true;
         }
 
-
         static bool Doing(object __instance, MethodBase __originalMethod, ref bool __result)
         {
             if (replaying || !Together) return true;
@@ -158,7 +156,6 @@ namespace CoopTool
         }
 
         static void Aimed(Vector3? __state) => Attacks.Restore(__state);
-
 
         [HarmonyPatch(typeof(Mine), "ExplosionCor")]
         [HarmonyPrefix]
@@ -196,7 +193,6 @@ namespace CoopTool
             }
             return best;
         }
-
 
         [HarmonyPatch(typeof(Prophet), "ResolvePlayerPlatformIndex")]
         [HarmonyPostfix]

@@ -126,6 +126,9 @@ namespace CoopTool
                 var at = t.position;
                 var scale = t.lossyScale;
                 var color = r.color;
+                if (r != body && body.sprite != null && r.sharedMaterial != body.sharedMaterial &&
+                    r.sprite.texture == body.sprite.texture)
+                    color.a *= 0.3f;
                 parts.Add(new Part
                 {
                     Key = r.GetInstanceID(),

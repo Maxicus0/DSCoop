@@ -81,7 +81,8 @@ namespace CoopTool
             catch (Exception e) { Plugin.Logger.LogWarning("Boss death: " + e.Message); }
         }
 
-        static readonly string[] StateChanges = { "E001REnterEnrage50", "E001RPrepareLastStand10", "E002RPrepareLastStand10" };
+        static readonly string[] StateChanges = { "E001REnterEnrage50", "E001RPrepareLastStand10", "E002RPrepareLastStand10",
+            "B101PrepareHP35", "B101EnterHP35", "E502SwitchToPhase2" };
 
         static int seed;
         static byte aim;
@@ -143,15 +144,18 @@ namespace CoopTool
             Type[] all;
             try { all = Game.GetTypes(); }
             catch (ReflectionTypeLoadException e) { all = e.Types.Where(t => t != null).ToArray(); }
+            var updating = Own_(nameof(OlderUpdating));
+            var updates = new HashSet<IntPtr>();
             int older = 0;
             foreach (var type in all)
                 if (type.Namespace + "." == Tasks && OlderAttack(type.Name))
                 {
                     Patch(type, "OnStart", olderStarting, olderStarted);
+                    PatchUpdate(type, updating, updates);
                     older++;
                 }
             Plugin.Logger.LogInfo($"Boss attacks: {older} attack tasks of older bosses");
-            foreach (var type in new[] { "E003RBodyAttackAI", "E003SpinBallAI", "E101RPrepareLastStand15" }
+            foreach (var type in new[] { "E003RBodyAttackAI", "E003SpinBallAI", "E101RPrepareLastStand15", "B302PlatUpDown" }
                          .Concat(Families.Select(f => f + "PatternActionBase")))
                 if (Game.GetType(Tasks + type) is Type owner) Patch(owner, "OnStart", starting, started);
 
@@ -175,6 +179,28 @@ namespace CoopTool
                 if (found != null) patcher.Patch(found, prefix: first, finalizer: last);
             }
             catch (Exception e) { Plugin.Logger.LogWarning($"{type.Name}.{method} is not shared: {e.Message}"); }
+        }
+
+        static void PatchUpdate(Type type, HarmonyMethod first, HashSet<IntPtr> done)
+        {
+            try
+            {
+                var found = type.GetMethod("OnUpdate", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+                if (found == null) return;
+                var info = IL2CPP.il2cpp_class_get_method_from_name(Il2CppClassPointerStore.GetNativeClassPointer(type), "OnUpdate", 0);
+                if (info != IntPtr.Zero && done.Add(System.Runtime.InteropServices.Marshal.ReadIntPtr(info)))
+                    patcher.Patch(found, prefix: first);
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"{type.Name}.OnUpdate is not guarded: {e.Message}"); }
+        }
+
+        static readonly HashSet<IntPtr> unstarted = new();
+
+        static bool OlderUpdating(Task __instance, ref TaskStatus __result)
+        {
+            if (!unstarted.Contains(__instance.Pointer)) return true;
+            __result = link != null && Wanted ? TaskStatus.Running : TaskStatus.Success;
+            return false;
         }
 
         struct Step
@@ -228,13 +254,14 @@ namespace CoopTool
         static bool OlderStarting(Task __instance, out OlderStart __state)
         {
             __state = default;
-            if (link == null || !Rush.Together || replaying) return true;
+            if (link == null || !Rush.Together || replaying) { unstarted.Remove(__instance.Pointer); return true; }
             try
             {
                 var name = __instance.GetIl2CppType().Name;
                 var typed = (Task)Activator.CreateInstance(Game.GetType(Tasks + name), __instance.Pointer);
                 if (BossOf(typed)?.TryCast<BossMonster>() == null) return true;
-                if (!Own(typed, out __state.Moved)) return false;
+                if (!Own(typed, out __state.Moved)) { unstarted.Add(__instance.Pointer); return false; }
+                unstarted.Remove(__instance.Pointer);
                 if (Rush.Hosting && __state.Moved != null) Enter(Begin(name), ref __state.Step);
             }
             catch (Exception e) { Plugin.Logger.LogWarning("Boss attack, older: " + e.Message); }

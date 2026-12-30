@@ -3,18 +3,17 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Boss = NSP.B102;
-using Hall = NSP.B102Room;
 using Entrance = NSP.B102Enter;
 
 namespace CoopTool
 {
     static class Bomber
     {
-        const byte Intro = 1, Skipped = 2, Missile = 3, Groggy = 4;
+        const byte Intro = 1, Missile = 3, Groggy = 4;
         const int Stun = 5;
 
         static Link link;
-        static bool replaying, started, skipped, stunning;
+        static bool replaying, started, stunning;
         static int hits;
         static string scene = "";
         static Boss failing;
@@ -27,7 +26,7 @@ namespace CoopTool
 
         static void Reset()
         {
-            started = skipped = stunning = false;
+            started = stunning = false;
             hits = 0;
             failing = null;
         }
@@ -53,18 +52,6 @@ namespace CoopTool
             if (started) return;
             started = true;
             if (!replaying) Tell(Intro);
-        }
-
-        [HarmonyPatch(typeof(Hall), "Skip")]
-        [HarmonyPrefix]
-        static bool Skipping()
-        {
-            if (!Together) return true;
-            Enter();
-            if (skipped) return false;
-            skipped = true;
-            if (!replaying) Tell(Skipped);
-            return true;
         }
 
         [HarmonyPatch(typeof(Boss), "HitMissile")]
@@ -134,7 +121,6 @@ namespace CoopTool
             try
             {
                 if (cue.Kind == Intro && !started) Begin();
-                else if (cue.Kind == Skipped && started && !skipped) Find<Hall>()?.Skip();
                 else if (cue.Kind == Missile && Rush.Hosting && Find<Boss>() is Boss hit) Count(hit);
                 else if (cue.Kind == Groggy && !Rush.Hosting) Find<Boss>()?.StartMissileGroggy();
             }

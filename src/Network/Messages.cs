@@ -42,6 +42,8 @@ namespace CoopTool
     {
         public string Scene;
         public byte Kind;
+        public byte Number, From;
+        public byte Power;
     }
 
     public struct Cast
@@ -184,5 +186,7 @@ namespace CoopTool
         public float Head;
         public string Name;
         public Part[] Parts;
+        public byte[] Health;
+        public float Training;
     }
 }

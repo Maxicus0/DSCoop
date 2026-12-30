@@ -9,7 +9,7 @@ namespace CoopTool
 {
     public sealed class Link : IDisposable
     {
-        const uint Magic = 0x4343535B;
+        const uint Magic = 0x4343535F;
         const byte Hello = 1, Data = 2, Bye = 3, Want = 4, Picture = 5, Struck = 6, Got = 7, Said = 8, Stood = 9, Heard = 10, Invited = 11, Answered = 12, Best = 13, Placed = 14, Called = 15, Began = 16, Ailing = 17, Popped = 18, Waved = 19, Roomed = 20, Wished = 21, Welcome = 22, Roster = 23, Ping = 24, Full = 25, Sighted = 26, Chased = 27, Cued = 28, Casted = 29;
         public const int MaxPlayers = 5;
         public const byte Everyone = 255;
@@ -131,7 +131,7 @@ namespace CoopTool
             w.Write(wish.Kind); w.Write(wish.Value); w.Write(wish.Key ?? "");
         });
 
-        public void Send(Cue cue) => Surely(Cued, Everyone, w => { w.Write(cue.Scene ?? ""); w.Write(cue.Kind); });
+        public void Send(Cue cue) => Surely(Cued, Everyone, w => { w.Write(cue.Scene ?? ""); w.Write(cue.Kind); w.Write(cue.Number); w.Write(cue.Power); });
 
         public void Send(Cast cast) => Surely(Casted, Everyone, w =>
         {
@@ -227,8 +227,13 @@ namespace CoopTool
             w.Write(state.X); w.Write(state.Y);
             w.Write(state.Scene ?? "");
             w.Write(state.Down);
+            w.Write(state.Training);
             w.Write(state.Head);
             w.Write(state.Name ?? "");
+            var health = state.Health ?? Array.Empty<byte>();
+            int icons = Math.Min(health.Length, byte.MaxValue);
+            w.Write((byte)icons);
+            w.Write(health, 0, icons);
             var parts = state.Parts ?? Array.Empty<Part>();
             int count = Math.Min(parts.Length, MostParts);
             w.Write((byte)count);
@@ -576,7 +581,8 @@ namespace CoopTool
             {
                 uint number = r.ReadUInt32();
                 if (number <= remote.Received) return;
-                var state = new State { Time = r.ReadDouble(), X = r.ReadSingle(), Y = r.ReadSingle(), Scene = r.ReadString(), Down = r.ReadBoolean(), Head = r.ReadSingle(), Name = r.ReadString() };
+                var state = new State { Time = r.ReadDouble(), X = r.ReadSingle(), Y = r.ReadSingle(), Scene = r.ReadString(), Down = r.ReadBoolean(), Training = r.ReadSingle(), Head = r.ReadSingle(), Name = r.ReadString() };
+                state.Health = r.ReadBytes(r.ReadByte());
                 state.Parts = new Part[Math.Min((int)r.ReadByte(), MostParts)];
                 for (int i = 0; i < state.Parts.Length; i++)
                     state.Parts[i] = ReadPart(r);
@@ -673,7 +679,7 @@ namespace CoopTool
             }
             if (type == Wished && hosting) WishArrived?.Invoke(new Wish { Kind = r.ReadByte(), Value = r.ReadInt32(), Key = r.ReadString() });
             if (type == Popped) PopArrived?.Invoke(new Pop { Scene = r.ReadString(), Kind = r.ReadByte(), X = r.ReadSingle(), Y = r.ReadSingle() });
-            if (type == Cued) CueArrived?.Invoke(new Cue { Scene = r.ReadString(), Kind = r.ReadByte() });
+            if (type == Cued) CueArrived?.Invoke(new Cue { Scene = r.ReadString(), Kind = r.ReadByte(), Number = r.ReadByte(), Power = r.ReadByte(), From = from });
             if (type == Casted)
                 CastArrived?.Invoke(new Cast
                 {

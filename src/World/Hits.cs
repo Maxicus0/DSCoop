@@ -35,6 +35,7 @@ namespace CoopTool
             if (applying || Dealt == null || HostsOwn) return;
             int now = __instance.currentHp;
             if (now <= 0) taken.Remove(__instance.GetInstanceID());
+            Contribution.Mine(__instance, __state.Hp - Math.Max(now, 0));
             var at = __instance.transform.position;
             Dealt(new Hit
             {
@@ -43,13 +44,30 @@ namespace CoopTool
             });
         }
 
-        internal static void Forget()
+        const float Patience = 1.5f;
+        static readonly System.Collections.Generic.List<(Hit Hit, float Until)> late = new();
+        static float retry;
+
+        internal static void Update()
         {
-            carried.Clear();
-            taken.Clear();
+            if (late.Count == 0 || Time.unscaledTime < retry) return;
+            retry = Time.unscaledTime + 0.1f;
+            var due = late.ToArray();
+            late.Clear();
+            foreach (var (hit, until) in due) Apply(hit, until);
         }
 
-        internal static void Apply(Hit hit)
+        internal static void Forget()
+        {
+            late.Clear();
+            carried.Clear();
+            taken.Clear();
+            Contribution.Forget();
+        }
+
+        internal static void Apply(Hit hit) => Apply(hit, 0);
+
+        static void Apply(Hit hit, float until)
         {
             if (hit.Scene != SceneManager.GetActiveScene().name || (hit.Damage <= 0 && hit.Anim == 0)) return;
             Monster best = null;
@@ -61,7 +79,7 @@ namespace CoopTool
                 return;
             }
             if (same != null && same.gameObject.activeInHierarchy) best = same;
-            else foreach (var monster in Monsters.All())
+            else if (until == 0 || hit.Id == 0) foreach (var monster in Monsters.All())
             {
                 if (monster == null || !monster.gameObject.activeInHierarchy || monster.name != hit.Target) continue;
                 float away = Vector2.Distance(monster.transform.position, new Vector2(hit.X, hit.Y));
@@ -70,6 +88,9 @@ namespace CoopTool
             }
             if (best == null)
             {
+                if (hit.Anim != 0) return;
+                if (until == 0) until = Time.unscaledTime + Patience;
+                if (Time.unscaledTime < until && late.Count < 200) { late.Add((hit, until)); return; }
                 if (hit.Lethal) Try("damage number", () => Number(hit.Damage, new Vector3(hit.X, hit.Y + 0.5f, 0)));
                 int named = 0;
                 foreach (var monster in Monsters.All())
@@ -83,6 +104,8 @@ namespace CoopTool
             if (hit.Lethal && !(Rush.Hosting && Locked(best)))
             {
                 Try("damage number", () => Number(hit.Damage, best.GetDamagePos()));
+                float toughness = best.TryCast<BossMonster>() != null ? Rush.Toughness : 1;
+                Contribution.Theirs(best, Math.Min(before, (int)(hit.Damage / toughness)));
                 if (before > 0) Try("death", () => Kill(best, before));
                 return;
             }
@@ -94,6 +117,7 @@ namespace CoopTool
             int key = best.GetInstanceID();
             taken.TryGetValue(key, out var sum);
             taken[key] = sum + before - best.currentHp;
+            Contribution.Theirs(best, before - Math.Max(best.currentHp, 0));
             Show(best, hit.Damage);
         }
 

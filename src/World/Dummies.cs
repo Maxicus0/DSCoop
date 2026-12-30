@@ -12,6 +12,42 @@ namespace CoopTool
         internal static Action<Spawned> Changed;
         static bool applying;
 
+        static float since;
+        static readonly Dictionary<byte, float> arrived = new();
+        static readonly Vector2?[] placed = new Vector2?[3];
+
+        internal static float Stay => since == 0 ? 0 : Time.unscaledTime - since + 0.001f;
+
+        internal static void Update(Link link)
+        {
+            var room = PracticeManager.Instance;
+            if (room == null) { since = 0; arrived.Clear(); placed[1] = placed[2] = null; return; }
+            if (since == 0) since = Time.unscaledTime;
+            if (link == null) { arrived.Clear(); return; }
+
+            var scene = SceneManager.GetActiveScene().name;
+            bool send = false, first = true;
+            foreach (var id in link.Players)
+            {
+                if (!link.TryState(id, out var state) || state.Scene != scene || state.Training <= 0) { arrived.Remove(id); continue; }
+                if (state.Training > Stay || (state.Training == Stay && id < link.Me)) first = false;
+                if (!arrived.TryGetValue(id, out var due)) arrived[id] = Time.unscaledTime + 1.5f;
+                else if (due > 0 && Time.unscaledTime >= due) { arrived[id] = -1; send = true; }
+            }
+            if (!send || !first) return;
+            SendAll(room, scene, 1, room.scarecrow1Count);
+            SendAll(room, scene, 2, room.scarecrow2Count);
+        }
+
+        static void SendAll(PracticeManager room, string scene, int kind, int count)
+        {
+            var player = PlayerMovement.Instance;
+            if (Changed == null || player == null) return;
+            var at = placed[kind] ?? (Vector2)player.transform.position;
+            if (placed[kind] != null && count > 0) Changed(new Spawned { Scene = scene, Kind = kind, Count = 0, X = at.x, Y = at.y });
+            Changed(new Spawned { Scene = scene, Kind = kind, Count = count, X = at.x, Y = at.y });
+        }
+
         [HarmonyPatch(typeof(PracticeManager), "SetScarecrow1Count")]
         [HarmonyPostfix]
         static void First(PracticeManager __instance) => Report(1, __instance.scarecrow1Count);
@@ -25,6 +61,7 @@ namespace CoopTool
             var player = PlayerMovement.Instance;
             if (applying || Changed == null || player == null) return;
             var at = player.transform.position;
+            placed[kind] = (Vector2)at;
             Changed(new Spawned { Scene = SceneManager.GetActiveScene().name, Kind = kind, Count = count, X = at.x, Y = at.y });
         }
 
@@ -32,6 +69,7 @@ namespace CoopTool
         {
             var room = PracticeManager.Instance;
             if (room == null || change.Scene != SceneManager.GetActiveScene().name) return;
+            if (change.Count > 0 && change.Kind is 1 or 2) placed[change.Kind] = new Vector2(change.X, change.Y);
             int mine = change.Kind == 1 ? room.scarecrow1Count : room.scarecrow2Count;
             applying = true;
             try
