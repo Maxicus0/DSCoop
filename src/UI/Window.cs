@@ -182,15 +182,15 @@ namespace CoopTool
             return frame;
         }
 
+        internal static void Relabel()
+        {
+            if (keys != null && keys.gameObject.activeInHierarchy) ShowKeys();
+        }
+
         static void ShowKeys()
         {
-            var language = Plugin.Language;
-            var (send, cancel) =
-                language.StartsWith("Russian") ? ("Отправить", "Отмена") :
-                language.StartsWith("Korean") ? ("보내기", "취소") :
-                language.StartsWith("Japanese") ? ("送信", "キャンセル") :
-                language.StartsWith("Chinese") ? ("发送", "取消") :
-                ("Send", "Cancel");
+            string send = Loc.T(Phrase.Send), cancel = Loc.T(Phrase.Cancel);
+            Window.LoadFontsFor(send + cancel);
             var enter = Icon("<Keyboard>/enter");
             var escape = Icon("<Keyboard>/escape");
             bool pictured = enter != null && escape != null;

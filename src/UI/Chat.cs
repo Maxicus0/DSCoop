@@ -12,7 +12,8 @@ namespace CoopTool
         internal static Action<Line> Said;
 
         static bool open, own, composing;
-        internal static bool Open => open;
+        // The settings menu counts too: while either is up, keys such as Y and N are not answers.
+        internal static bool Open => open || Menu.Open;
         static int closedFrame = -1, openedFrame;
         static readonly System.Collections.Generic.Dictionary<byte, (ChatBubble_UI Bubble, Transform Target)> bubbles = new();
 
@@ -41,7 +42,7 @@ namespace CoopTool
             if (ownBubble != null && ownBubble.Pointer == __instance.Pointer) ownBubble = null;
         }
 
-        static bool Typing => open || (closedFrame >= 0 && Time.frameCount <= closedFrame + 1);
+        static bool Typing => open || Menu.Blocking || (closedFrame >= 0 && Time.frameCount <= closedFrame + 1);
 
         [HarmonyPatch(typeof(InputManager), "CheckBlockGameplayInput")]
         [HarmonyPostfix]
@@ -82,7 +83,7 @@ namespace CoopTool
             bool enter = (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame) && !alt;
             if (!open)
             {
-                if (Controls.Pressed(keyboard) && !alt && !NSP.UIGamepadInputFieldSelector.HasActiveSelection())
+                if (Controls.ChatPressed(keyboard) && !alt && !Menu.Open && !NSP.UIGamepadInputFieldSelector.HasActiveSelection())
                 {
                     open = true;
                     composing = false;
@@ -106,7 +107,7 @@ namespace CoopTool
             Shut();
             if (words.Length == 0) return;
             Report(player, words, 4, true);
-            SideLog.Add($"You: {words}", 12);
+            SideLog.Add(Phrase.You, 12, words);
             own = true;
             try { player.MakeChatBlack(words, 4); }
             finally { own = false; }
@@ -129,7 +130,8 @@ namespace CoopTool
         internal static void Hear(Line line, Transform target)
         {
             var words = Safe(line.Text);
-            int entry = line.Typed ? SideLog.Add($"{Names.Of(line.From)}: {words}", 12) : 0;
+            var from = Names.Later(line.From);
+            int entry = line.Typed ? SideLog.Add(() => $"{from}: {words}", 12) : 0;
             int number = latest[line.From] = ++heard;
             Bubble(line, words, target);
             if (line.Typed && Plugin.Translate.Value) Translate(line, target, entry, number);
@@ -137,20 +139,20 @@ namespace CoopTool
 
         static void Translate(Line line, Transform target, int entry, int number)
         {
-            var name = Names.Of(line.From);
+            var name = Names.Later(line.From);
             var asked = Plugin.TargetLanguage.Value;
             var language = Translator.Target(asked, HasDSTranslator);
             if (!noArabic && language == "en" && asked.Trim().StartsWith("ar", StringComparison.OrdinalIgnoreCase))
             {
                 noArabic = true;
-                SideLog.Add("Arabic needs the DSTranslator mod. Translating into English.", 12);
+                SideLog.Add(Phrase.NoArabic, 12);
                 Plugin.Logger.LogWarning("TargetLanguage is Arabic, but DSTranslator is not installed: using English.");
             }
             Translator.Ask(line.Text, language, translated =>
             {
                 var words = Safe(translated);
                 if (Plugin.ShowOriginal.Value) words = $"{words} ({Safe(line.Text)})";
-                SideLog.Change(entry, $"{name}: {words}", 12);
+                SideLog.Change(entry, () => $"{name}: {words}", 12);
                 if (latest.TryGetValue(line.From, out var newest) && newest == number) Bubble(line, words, target);
             }, e =>
             {

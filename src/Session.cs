@@ -22,6 +22,9 @@ namespace CoopTool
         bool wasConnected;
         string lastScene;
         float searchNote;
+        // The network settings the current link was made with.
+        bool hosted, usesSteam;
+        (string Way, int Port, string Address, bool Public) used;
         int joiningLine, dots;
         double nextSend;
         readonly Frames frames = new();
@@ -29,30 +32,36 @@ namespace CoopTool
         string areaScene;
         float outsideSince;
         bool hostLost;
+        string language;
+        float nextLanguageCheck;
 
         public Session(IntPtr pointer) : base(pointer) { }
 
         void Update()
         {
             var keyboard = Keyboard.current;
+            SettingsFile.Watch();
+            WatchLanguage();
             if (keyboard != null)
             {
                 if (keyboard.f5Key.wasPressedThisFrame && link != null)
                 {
                     bool guest = Room.Guest;
                     Close();
-                    if (!guest) Say("Disconnected", 4);
+                    if (!guest) Say(Phrase.Disconnected, 4);
                 }
                 if (keyboard.f6Key.wasPressedThisFrame) Open(true);
                 if (keyboard.f7Key.wasPressedThisFrame) Open(false);
                 if (keyboard.f9Key.wasPressedThisFrame) looks.List();
             }
+            Menu.Update(keyboard);
             Chat.Update(link != null && link.Connected);
             Rush.Update(link != null && link.Connected);
+            Records.Watch(Rush.Together);
             Duel.Update();
             Dummies.Update(link);
             Room.Update();
-            Controls.Hint(link != null && link.Connected);
+            Controls.Hints(link != null && link.Connected);
             Pause.Connected = link != null && link.Connected;
             SideLog.Update();
             Prepare();
@@ -65,7 +74,7 @@ namespace CoopTool
                 bool guest = Room.Guest;
                 Plugin.Logger.LogInfo($"Disconnected: outside boss rush, training and menus ({SceneManager.GetActiveScene().name}).");
                 Close();
-                if (!guest) Say("Disconnected: not in boss rush or training", 4);
+                if (!guest) Say(Phrase.DisconnectedOutside, 4);
                 return;
             }
             if (hostLost)
@@ -73,6 +82,8 @@ namespace CoopTool
                 if (!Rush.Together) hostLost = false;
                 else if (SceneManager.GetActiveScene().name != RushRoomScene && Spectate.Die()) hostLost = false;
             }
+            ApplySettings();
+            if (link == null) return;
             var scene = SceneManager.GetActiveScene().name;
             Load.Frame(Time.unscaledDeltaTime, scene);
             long polled = Load.Now;
@@ -89,17 +100,38 @@ namespace CoopTool
                 if (Time.unscaledTime >= searchNote)
                 {
                     Close();
-                    Say("Host not found. Press F7 to try again", 10);
+                    Say(Phrase.HostNotFound, 10);
                     return;
                 }
                 int now = 1 + (int)(Time.unscaledTime * 2) % 3;
-                if (now != dots) SideLog.Change(joiningLine, "Joining" + new string('.', dots = now), 12);
+                if (now != dots)
+                {
+                    var trail = new string('.', dots = now);
+                    SideLog.Change(joiningLine, () => Loc.T(Phrase.Joining, trail), 12);
+                }
             }
             if (link.Connected != wasConnected)
             {
                 wasConnected = link.Connected;
                 Plugin.Logger.LogInfo(wasConnected ? "Connected." : "Connection lost.");
             }
+        }
+
+        // Words everything on screen again after a change in the game's language drop-down.
+        void WatchLanguage()
+        {
+            if (Time.unscaledTime < nextLanguageCheck) return;
+            nextLanguageCheck = Time.unscaledTime + 0.25f;
+            var chosen = Plugin.Language;
+            if (chosen == language) return;
+            language = Loc.Language = chosen;
+            SideLog.Redraw();
+            Window.Relabel();
+            Prompt.Restyle();
+            Rush.Redraw();
+            SkipVote.Redraw();
+            Duel.Redraw();
+            Controls.Relabel();
         }
 
         void Prepare()
@@ -131,7 +163,8 @@ namespace CoopTool
                     own += $"\n{network.Address}";
                 }
             addresses = null;
-            if (!link.Connected) Say("Hosting" + own + (Plugin.Warning.Length > 0 ? "\n" + Plugin.Warning.Trim() : ""), 10);
+            if (!link.Connected)
+                SideLog.Add(() => Loc.T(Phrase.Hosting, own) + (Plugin.Warning.Length > 0 ? "\n" + Plugin.Warning : ""), 10);
         }
 
         void LateUpdate()
@@ -168,7 +201,7 @@ namespace CoopTool
                 nextSend = now + 0.033;
                 var at = sr.transform.position;
                 began = Load.Now;
-                link.Send(new State { Time = now, X = at.x, Y = at.y, Scene = scene, Down = Spectate.Down, Training = Dummies.Stay, Health = Spectate.Down ? Array.Empty<byte>() : Health.Read(), Head = head, Name = Names.Clean(Plugin.Nickname.Value), Parts = Spectate.Luring ? Array.Empty<Part>() : looks.Parts(sr, frames) });
+                link.Send(new State { Time = now, X = at.x, Y = at.y, Scene = scene, Down = Spectate.Down, Training = Dummies.Stay, Health = Spectate.Down ? Array.Empty<byte>() : Health.Read(), Head = head, Name = Names.Clean(Plugin.PlayerName), Parts = Spectate.Luring ? Array.Empty<Part>() : looks.Parts(sr, frames) });
                 Load.Add(Load.Own, began);
             }
 
@@ -202,7 +235,7 @@ namespace CoopTool
             boxes.Clear();
             if (head > 0 && !Chat.Speaking)
             {
-                var me = Names.Clean(Plugin.Nickname.Value);
+                var me = Names.Clean(Plugin.PlayerName);
                 AddName(ownTag, null, me.Length > 0 ? me : Names.Of(link.Me), OwnName, body.transform.position, head);
             }
             else ownTag.Hide();
@@ -243,7 +276,7 @@ namespace CoopTool
         {
             if (!ghosts.TryGetValue(id, out var ghost)) return;
             Names.Learn(id, state.Name);
-            if (unnamed.Remove(id)) Say($"{Names.Of(id)} has joined", 4);
+            if (unnamed.Remove(id)) Say(Phrase.HasJoined, 4, Names.Later(id));
             ghost.Motion.Add(state, Time.unscaledTimeAsDouble);
             if (state.Parts != null)
                 foreach (var part in state.Parts) frames.Get(part.Frame, link, id);
@@ -262,7 +295,7 @@ namespace CoopTool
             bool joining = Room.Guest && id == 0;
             if (joining) Records.Guest = true;
             if (!joining) unnamed.Add(id);
-            if (searchNote > 0) SideLog.Change(joiningLine, "Joined", 6);
+            if (searchNote > 0) SideLog.Change(joiningLine, () => Loc.T(Phrase.Joined), 6);
             searchNote = 0;
             Records.SendAll();
             Room.Resend();
@@ -277,7 +310,7 @@ namespace CoopTool
             Status.Left(id);
             if (ghosts.Remove(id, out var ghost)) ghost.Destroy();
             unnamed.Remove(id);
-            Say($"{Names.Of(id)} disconnected", 4);
+            Say(Phrase.HasLeft, 4, Names.Later(id));
             Names.Forget(id);
             if (Room.Guest && id == 0)
             {
@@ -288,27 +321,83 @@ namespace CoopTool
             }
         }
 
-        void Say(string words, float seconds)
+        [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
+        void Say(Phrase phrase, float seconds, params object[] args)
         {
-            SideLog.Add(words, seconds);
+            SideLog.Add(phrase, seconds, args);
         }
 
-        void Open(bool host)
+        static (string Way, int Port, string Address, bool Public) Settings(bool host)
+        {
+            var typed = Plugin.Connection.Value.Trim().ToLowerInvariant();
+            var way = typed is "lan" or "steam" ? typed : "auto";
+            // The port is for the local network only, and the address is where a guest looks.
+            return (way, way == "steam" ? 0 : Plugin.Port.Value, host ? "" : Plugin.Address.Value.Trim(), Plugin.IsPublic);
+        }
+
+        // These settings are read when connecting. One changed since then is applied once the menu is closed.
+        void ApplySettings()
+        {
+            if (link == null || Menu.Open || !InArea()) return;
+            var now = Settings(hosted);
+            if (now.Public != used.Public)
+            {
+                // Public or private needs no new connection, and nobody is disconnected.
+                used.Public = now.Public;
+                if (usesSteam)
+                {
+                    bool open = now.Public;
+                    try { link.SetOpen(open); }
+                    catch (Exception e)
+                    {
+                        Plugin.Logger.LogWarning("Changing the visibility: " + e.Message);
+                        open = false;
+                    }
+                    if (hosted) SayHosting(SteamApi.Open().Me, open);
+                }
+            }
+            if (now == used) return;
+            // Connecting again would end a shared run or a duel, so it waits until that is over.
+            if (link.Connected && (Rush.Together || !Duel.Idle)) return;
+            Open(hosted, false);
+        }
+
+        [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
+        static void SayHosting(ulong id, bool open)
+        {
+            var words = open ? Phrase.SteamHostingPublic : Phrase.SteamHosting;
+            SideLog.Add(() => Loc.T(words, id), 10);
+        }
+
+        void Open(bool host, bool fromClipboard = true)
         {
             var taken = System.Diagnostics.Stopwatch.StartNew();
             Close();
-            if (!InArea()) { Say("Use this in boss rush, training or a menu", 4); return; }
+            if (!InArea()) { Say(Phrase.WrongPlace, 4); return; }
             try
             {
                 int port = Plugin.Port.Value;
-                if (!host)
+                if (!host && fromClipboard)
                 {
                     var copied = (GUIUtility.systemCopyBuffer ?? "").Trim();
-                    if (copied.Split('.').Length == 4 && System.Net.IPAddress.TryParse(copied, out _))
+                    if (Link.IsSteamId(copied, out _) || copied.Split('.').Length == 4 && System.Net.IPAddress.TryParse(copied, out _))
                         Plugin.Address.Value = copied;
                 }
-                link = host ? Link.Host(port) : Link.Join(Plugin.Address.Value, port);
-                link.Note = words => { Plugin.Logger.LogWarning(words); Say(words, 6); };
+                var way = Plugin.Connection.Value.Trim();
+                hosted = host;
+                used = Settings(host);
+                bool lan = !way.Equals("Steam", StringComparison.OrdinalIgnoreCase);
+                SteamApi steam = null;
+                if (!way.Equals("LAN", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { steam = SteamApi.Open(); }
+                    catch (Exception e) { Plugin.Logger.LogWarning("Steam cannot be used: " + e.Message); }
+                }
+                // Public or private is a Steam matter only: without Steam there is nothing to open.
+                bool open = steam != null && Plugin.IsPublic;
+                usesSteam = steam != null;
+                link = host ? Link.Host(port, steam, lan, open) : Link.Join(Plugin.Address.Value, port, steam, lan, open);
+                link.Note = (phrase, args) => { Plugin.Logger.LogWarning(Loc.In("English", phrase, args)); Say(phrase, 6, args); };
                 link.Failed = e => Plugin.Logger.LogWarning("Message from another player: " + e);
                 link.Joined = Joined;
                 link.Left = Left;
@@ -336,7 +425,8 @@ namespace CoopTool
                 link.PopArrived = Orbs.Arrived;
                 link.WaveArrived = Waves.Arrived;
                 Waves.Send = link.Send;
-                link.RoomArrived = Room.Arrived;
+                // The room and the records come from the host. A host takes neither from a guest.
+                link.RoomArrived = host ? null : Room.Arrived;
                 Room.Guest = !host;
                 Room.Share = host ? link.Send : null;
                 Room.Ask = host ? null : link.Send;
@@ -351,7 +441,7 @@ namespace CoopTool
                 Rush.Reply = link.Send;
                 Records.Guest = !host;
                 Records.Share = host ? link.Send : null;
-                link.RecordArrived = Records.Arrived;
+                link.RecordArrived = host ? null : Records.Arrived;
                 Hits.Dealt = link.Send;
                 link.FrameArrived = frames.Add;
                 link.LineArrived = line => Chat.Hear(line, Body(line.From)?.transform);
@@ -363,16 +453,23 @@ namespace CoopTool
                 link.StateArrived = Arrived;
                 Plugin.Logger.LogInfo($"Connection set up in {taken.ElapsedMilliseconds} ms");
                 Application.runInBackground = true;
-                Plugin.Logger.LogInfo(host ? "Hosting on UDP port " + port : "Looking for the host on UDP port " + port);
+                Plugin.Logger.LogInfo((host ? "Hosting" : "Looking for the host") + (lan ? " on UDP port " + port : "") +
+                    (steam != null ? (lan ? " and" : "") + " through Steam (" + (open ? "public" : "private") + ")" : ""));
                 if (host)
                 {
-                                        addresses = System.Threading.Tasks.Task.Run(Link.Networks);
+                    if (steam != null)
+                    {
+                        ulong own = steam.Me;
+                        Plugin.Logger.LogInfo("My Steam ID: " + own);
+                        SayHosting(own, open);
+                    }
+                    addresses = System.Threading.Tasks.Task.Run(Link.Networks);
                 }
                 else
                 {
-                    if (Plugin.Warning.Length > 0) Say(Plugin.Warning.Trim(), 8);
-                    searchNote = Time.unscaledTime + 8;
-                    joiningLine = SideLog.Add("Joining...", 12);
+                    if (Plugin.Warning.Length > 0) SideLog.Add(() => Plugin.Warning, 8);
+                    searchNote = Time.unscaledTime + (steam != null ? 15 : 8);
+                    joiningLine = SideLog.Add(Phrase.Joining, 12, "...");
                     dots = 3;
                 }
             }
@@ -380,7 +477,7 @@ namespace CoopTool
             {
                 Plugin.Logger.LogError("Could not start: " + e);
                 Close();
-                Say(host ? "Could not host. Is another copy already hosting?" : "Could not join: see the log", 6);
+                Say(host ? Phrase.CouldNotHost : Phrase.CouldNotJoin, 6);
             }
         }
 

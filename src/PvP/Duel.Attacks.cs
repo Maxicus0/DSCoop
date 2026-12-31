@@ -10,6 +10,7 @@ namespace CoopTool
         internal static void Fight(Func<byte, GameObject> ghostOf)
         {
             ghosts = ghostOf;
+            mark = null;
             if (link == null || rules.Now != DuelRules.Phase.Duelling) { OpponentBar.Hide(); return; }
             OpponentBar.Show(link.TryState(rules.Other, out var friend) ? friend.Health : null);
             OpponentBar.Cooldowns(theirDash, theirSkill, theirIcon);
@@ -18,6 +19,8 @@ namespace CoopTool
             float height = state.Head > 0.2f ? Mathf.Min(state.Head, 3) : 1;
             var middle = (Vector2)ghost.transform.position + new Vector2(0, height / 2);
             var body = new Bounds(middle, new Vector3(Width, height, 1));
+            mark = (ghost.transform.position, middle);
+            opponent = body;
             light = 0;
             heavy = false;
             touching.Clear();
@@ -52,8 +55,13 @@ namespace CoopTool
             if (strength <= 0) return;
             int id = part.GetInstanceID();
             touching.Add(id);
-            if (!touched.Contains(id)) Count($"{part.name}, {how}", strength);
+            if (!touched.Contains(id))
+                Count($"{part.name}, {how}, hit area {Area(part.bounds)}, opponent seen at {Area(opponent)}", strength);
         }
+
+        static Bounds opponent;
+
+        static string Area(Bounds b) => $"x {b.min.x:0.00}..{b.max.x:0.00} y {b.min.y:0.00}..{b.max.y:0.00}";
 
         static void Count(string name, float strength)
         {
@@ -103,7 +111,7 @@ namespace CoopTool
             spawned[__result.GetInstanceID()] = __result;
         }
 
-        static float Strength(Collider2D c)
+        internal static float Strength(Collider2D c)
         {
             if (On<WeaponSkillDamage>(c) != null || On<SpecialAttackColl>(c) != null) return 2;
             if (On<SkillDamage>(c) != null) return 1.5f;
@@ -140,11 +148,22 @@ namespace CoopTool
         static void Hurt()
         {
             var player = PlayerMovement.Instance;
-            if (player == null || fallen || !Here || Time.unscaledTime < opening || Time.unscaledTime >= ends || player.CheckIsInvincibility()) return;
+            if (player == null || fallen || !Here || Time.unscaledTime < opening || Time.unscaledTime >= ends) return;
             bool unpaused = (incoming & Unpaused) != 0;
             if (Time.unscaledTime < (unpaused ? safeHeavy : safe)) return;
+            bool countered = Countered();
+            if (!countered && player.CheckIsInvincibility()) return;
+            // A blocked hit starts the same pause, so that one swing is not asked about twice.
             if (unpaused) safeHeavy = Time.unscaledTime + HeavyGap;
             else safe = Time.unscaledTime + Safe;
+            if (countered || Shielded())
+            {
+                Plugin.Logger.LogInfo("Duel hit blocked by the character's defence");
+                return;
+            }
+            // To compare with "opponent seen at" in the attacker's log.
+            var feet = player.sr.transform.position;
+            Plugin.Logger.LogInfo($"Duel hurt: I was at x {feet.x:0.00} y {feet.y:0.00}");
             int halves = Mathf.Max(1, (int)((incoming & (Unpaused - 1)) / 10f + 0.5f));
             for (int i = 0; i < halves && !DuelHealth.Out; i++)
             {

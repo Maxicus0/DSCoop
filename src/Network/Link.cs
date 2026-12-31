@@ -40,6 +40,7 @@ namespace CoopTool
         }
 
         readonly UdpClient socket;
+        readonly SteamWire steam;
         readonly bool hosting;
         readonly int port;
         readonly string[] addresses;
@@ -66,7 +67,7 @@ namespace CoopTool
         }
 
         public Action<byte> Joined, Left;
-        public Action<string> Note;
+        internal Action<Phrase, object[]> Note;
         public Action<Hit> HitArrived;
         public Action<Crowd> CrowdArrived;
         public Action<Ails> AilsArrived;
@@ -278,26 +279,60 @@ namespace CoopTool
 
         public void Ask(long frame, byte owner) => Once(Want, owner, w => w.Write(frame));
 
-        Link(UdpClient socket, bool hosting, int port, string[] addresses)
+        Link(UdpClient socket, SteamWire steam, bool hosting, int port, string[] addresses)
         {
             this.socket = socket;
+            this.steam = steam;
             this.hosting = hosting;
             this.port = port;
             this.addresses = addresses;
             var random = new byte[4];
             using (var dice = System.Security.Cryptography.RandomNumberGenerator.Create()) dice.GetBytes(random);
             key = BitConverter.ToUInt32(random, 0);
+            if (steam != null)
+                steam.Connected = end =>
+                {
+                    foreach (var peer in peers.Values)
+                        if (peer.End.Equals(end)) return true;
+                    return false;
+                };
+            if (socket == null) return;
             socket.Client.ReceiveBufferSize = 1 << 21;
             socket.Client.SendBufferSize = 1 << 20;
         }
 
-        public static Link Host(int port) => new(new UdpClient(new IPEndPoint(IPAddress.Any, port)), true, port, null);
-
-        public static Link Join(string addresses, int port)
+        // lan: listen and search on the local network. friends: Steam, or null without it. Both can be used at once.
+        // open: public mode on Steam, where people who are not friends are accepted too. It has no effect on the local network.
+        public static Link Host(int port, ISteam friends = null, bool lan = true, bool open = false)
         {
-            var socket = new UdpClient(new IPEndPoint(IPAddress.Any, 0)) { EnableBroadcast = true };
-            var list = (addresses ?? "").Split(new[] { ',', ';', ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            return new Link(socket, false, port, list);
+            if (!lan && friends == null) throw new InvalidOperationException("No way to connect.");
+            var socket = lan ? new UdpClient(new IPEndPoint(IPAddress.Any, port)) : null;
+            return new(socket, Wire(socket, friends, true, 0, open), true, port, null);
+        }
+
+        public static Link Join(string addresses, int port, ISteam friends = null, bool lan = true, bool open = false)
+        {
+            if (!lan && friends == null) throw new InvalidOperationException("No way to connect.");
+            var list = new List<string>();
+            ulong named = 0;
+            foreach (var text in (addresses ?? "").Split(new[] { ',', ';', ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+                if (IsSteamId(text, out var id)) named = id;
+                else list.Add(text);
+            var socket = lan ? new UdpClient(new IPEndPoint(IPAddress.Any, 0)) { EnableBroadcast = true } : null;
+            return new Link(socket, Wire(socket, friends, false, named, open), false, port, list.ToArray());
+        }
+
+        static SteamWire Wire(UdpClient socket, ISteam friends, bool hosting, ulong named, bool open)
+        {
+            try { return friends == null ? null : new SteamWire(friends, hosting, named, open); }
+            catch { socket?.Dispose(); throw; } // or the port stays taken
+        }
+
+        // A person's Steam ID is 17 digits and starts with 7656.
+        public static bool IsSteamId(string text, out ulong id)
+        {
+            id = 0;
+            return text != null && text.Length == 17 && text.StartsWith("7656", StringComparison.Ordinal) && ulong.TryParse(text, out id);
         }
 
         public static List<(string Network, IPAddress Address, IPAddress Broadcast)> Networks()
@@ -334,7 +369,7 @@ namespace CoopTool
                 if (looking.IsCompletedSuccessfully)
                 {
                     targets = looking.Result.Found;
-                    foreach (var text in looking.Result.Wrong) Note?.Invoke($"Not an address: {text}");
+                    foreach (var text in looking.Result.Wrong) Note?.Invoke(Phrase.NotAnAddress, new object[] { text });
                 }
                 looking = null;
             }
@@ -371,7 +406,7 @@ namespace CoopTool
 
         public void Poll(long now)
         {
-            for (int i = 0; i < 512 && socket.Available > 0; i++)
+            for (int i = 0; i < 512 && socket != null && socket.Available > 0; i++)
             {
                 try
                 {
@@ -381,11 +416,20 @@ namespace CoopTool
                 catch (SocketException) { }
                 catch (Exception e) { Failed?.Invoke(e); }
             }
+            if (steam != null)
+            {
+                steam.Tick(now);
+                for (int i = 0; i < 512 && steam.Receive(out var bytes, out var from); i++)
+                {
+                    try { Read(bytes, from, now); }
+                    catch (Exception e) { Failed?.Invoke(e); }
+                }
+            }
             foreach (var peer in new List<Peer>(peers.Values))
             {
                 if (now - peer.Heard > Timeout)
                 {
-                    Note?.Invoke($"Lost P{peer.Id + 1}: nothing heard for {Timeout / 1000} s.");
+                    Note?.Invoke(Phrase.LostPlayer, new object[] { peer.Id + 1, Timeout / 1000 });
                     Drop(peer);
                     continue;
                 }
@@ -405,7 +449,10 @@ namespace CoopTool
             {
                 greeted = now;
                 var packet = Packet(Hello, 0, 0, key, w => w.Write(session));
-                foreach (var target in Targets(now)) Put(packet, target);
+                if (socket != null)
+                    foreach (var target in Targets(now)) Put(packet, target);
+                if (steam != null)
+                    foreach (var target in steam.Targets(now)) Put(packet, target);
             }
         }
 
@@ -489,7 +536,7 @@ namespace CoopTool
                 }
                 if (type == Full && !Connected)
                 {
-                    if (!full) Note?.Invoke($"The host at {end.Address} is full ({MaxPlayers} players).");
+                    if (!full) Note?.Invoke(Phrase.HostFull, new object[] { steam != null && steam.Owns(end) ? "Steam" : end.Address, MaxPlayers });
                     full = true;
                     return;
                 }
@@ -770,14 +817,19 @@ namespace CoopTool
         void Put(byte[] packet, IPEndPoint end)
         {
             if (Lose != null && Lose()) return;
-            try { socket.Send(packet, packet.Length, end); }
+            if (steam != null && steam.Owns(end)) { steam.Send(packet, end); return; }
+            try { socket?.Send(packet, packet.Length, end); }
             catch (SocketException) { }
         }
+
+        // Public or private, changed while connected. Those already in stay.
+        public void SetOpen(bool open) => steam?.SetOpen(open);
 
         public void Dispose()
         {
             for (int i = 0; i < 3; i++) Once(Bye, Everyone, null);
-            socket.Dispose();
+            steam?.Close();
+            socket?.Dispose();
         }
     }
 }

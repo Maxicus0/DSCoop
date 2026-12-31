@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using Object = UnityEngine.Object;
 
 namespace CoopTool
 {
@@ -10,29 +12,39 @@ namespace CoopTool
         const int Most = 6;
         const float Width = 300, Edge = 12, Top = 34;
 
-        static readonly List<(int Id, string Text, float Until)> lines = new();
+        static readonly List<(int Id, Func<string> Text, float Until)> lines = new();
         static int added;
         static GameObject root;
         static RectTransform panel;
         static TextMeshProUGUI body, title;
 
-        internal static int Add(string words, float seconds)
+        // Lines are kept as recipes, not as text, so that they can be worded again in another language.
+        internal static int Add(Phrase phrase, float seconds, params object[] args) =>
+            Add(() => Loc.T(phrase, args), seconds);
+
+        internal static int Add(Func<string> words, float seconds)
         {
-            if (string.IsNullOrWhiteSpace(words)) return 0;
-            Window.LoadFontsFor(words);
-            lines.Add((++added, words.Trim(), Time.unscaledTime + Mathf.Max(seconds, 12)));
+            var now = words();
+            if (string.IsNullOrWhiteSpace(now)) return 0;
+            Window.LoadFontsFor(now);
+            lines.Add((++added, words, Time.unscaledTime + Mathf.Max(seconds, 12)));
             if (lines.Count > Most) lines.RemoveAt(0);
             Draw();
             return added;
         }
 
-        internal static void Change(int id, string words, float seconds)
+        internal static void Change(int id, Func<string> words, float seconds)
         {
             int at = lines.FindIndex(l => l.Id == id);
             if (at < 0) return;
-            Window.LoadFontsFor(words);
-            lines[at] = (id, words.Trim(), Time.unscaledTime + seconds);
+            Window.LoadFontsFor(words());
+            lines[at] = (id, words, Time.unscaledTime + seconds);
             Draw();
+        }
+
+        internal static void Redraw()
+        {
+            if (lines.Count > 0) Draw();
         }
 
         internal static void Remove(int id)
@@ -57,7 +69,12 @@ namespace CoopTool
             var font = Window.GameFont();
             if (font != null) body.font = title.font = font;
             var text = "";
-            foreach (var line in lines) text += (text.Length > 0 ? "\n" : "") + line.Text;
+            foreach (var line in lines)
+            {
+                var words = line.Text().Trim();
+                Window.LoadFontsFor(words);
+                text += (text.Length > 0 ? "\n" : "") + words;
+            }
             body.text = text;
             float high = body.GetPreferredValues(body.text, Width - 2 * Edge, 0).y;
             panel.sizeDelta = new Vector2(Width, high + Top + Edge);

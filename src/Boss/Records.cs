@@ -16,7 +16,11 @@ namespace CoopTool
         internal static Action<Record> Share;
         internal static bool Guest;
 
-        static readonly Dictionary<(string, int), float[]> own = new(), hosts = new();
+        static readonly Dictionary<(string, int), GuardedTimes> own = new();
+        static readonly Dictionary<(string, int), float[]> hosts = new();
+        static readonly ClockGuard clock = new();
+        static readonly System.Diagnostics.Stopwatch timer = System.Diagnostics.Stopwatch.StartNew();
+        static bool running, canSave = true;
         static readonly Dictionary<int, (string, int)> shown = new();
         static readonly HashSet<int> blue = new();
         static readonly List<(BossRushTeleporter Teleporter, Flag Flag)> banners = new();
@@ -33,7 +37,16 @@ namespace CoopTool
         static TextMeshPro prompt;
         static string prompted;
 
-        static string File_ => Path.Combine(BepInEx.Paths.ConfigPath, "local.cooptool.records.txt");
+        static string File_ => Path.Combine(BepInEx.Paths.ConfigPath, "local.cooptool.records.dat");
+        static string OldFile => Path.Combine(BepInEx.Paths.ConfigPath, "local.cooptool.records.txt");
+
+        // Called every frame: checks the clock for as long as a shared run lasts.
+        internal static void Watch(bool together)
+        {
+            if (together && !running) clock.Reset();
+            running = together;
+            if (together) clock.Tick(timer.Elapsed.TotalSeconds, DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond);
+        }
 
         [HarmonyPatch(typeof(BossRushTeleporter), "SetLv")]
         [HarmonyPrefix]
@@ -69,16 +82,24 @@ namespace CoopTool
 
         static void Add(string boss, int level, float seconds)
         {
+            if (!RecordVault.Plausible(seconds)) return;
+            if (clock.Tripped)
+            {
+                Plugin.Logger.LogWarning($"Co-op record not saved: the game's timer and the system clock disagree ({boss}).");
+                SideLog.Add(Phrase.TimeNotRecorded, 10);
+                return;
+            }
             Load();
             var times = new List<float>();
-            if (own.TryGetValue((boss, level), out var old)) times.AddRange(old);
+            var old = Read((boss, level));
+            if (old != null) times.AddRange(old);
             times.RemoveAll(t => t <= 0);
             if (times.Contains(seconds)) return;
             times.Add(seconds);
             times.Sort();
             var best = new float[3];
             for (int i = 0; i < 3 && i < times.Count; i++) best[i] = times[i];
-            own[(boss, level)] = best;
+            own[(boss, level)] = new GuardedTimes(best);
             Save();
             next = 0;
             var message = Message(boss, level, best);
@@ -87,13 +108,30 @@ namespace CoopTool
             Plugin.Logger.LogInfo($"Co-op record: {boss}, level {level}, {Time_(seconds)}");
         }
 
+        // The times for one boss, or null. If they were changed in memory, everything is read from the file again.
+        static float[] Read((string, int) key)
+        {
+            if (!own.TryGetValue(key, out var kept)) return null;
+            if (kept.TryRead(out var times)) return times;
+            Plugin.Logger.LogWarning("Co-op records were changed in memory: reading the file again.");
+            SideLog.Add(Phrase.RecordsRejected, 10);
+            own.Clear();
+            loaded = false;
+            Load();
+            return own.TryGetValue(key, out kept) && kept.TryRead(out times) ? times : null;
+        }
+
         static Record Message(string boss, int level, float[] t) =>
             new() { Boss = boss, Level = level, First = t[0], Second = t[1], Third = t[2] };
 
         internal static void SendAll()
         {
             Load();
-            foreach (var entry in own) Share?.Invoke(Message(entry.Key.Item1, entry.Key.Item2, entry.Value));
+            foreach (var key in new List<(string, int)>(own.Keys))
+            {
+                var times = Read(key);
+                if (times != null) Share?.Invoke(Message(key.Item1, key.Item2, times));
+            }
         }
 
         internal static void Arrived(Record r)
@@ -109,35 +147,59 @@ namespace CoopTool
         {
             if (loaded) return;
             loaded = true;
+            canSave = true;
             try
             {
-                if (!File.Exists(File_)) return;
-                foreach (var line in File.ReadAllLines(File_))
+                if (File.Exists(File_))
                 {
-                    var f = line.Split('\t');
-                    if (f.Length != 5 || !int.TryParse(f[1], out var level)) continue;
-                    var best = new float[3];
-                    for (int i = 0; i < 3; i++) float.TryParse(f[2 + i], NumberStyles.Float, CultureInfo.InvariantCulture, out best[i]);
-                    own[(f[0], level)] = best;
+                    var text = RecordVault.Open(File.ReadAllBytes(File_));
+                    if (text != null) Keep(text);
+                    else
+                    {
+                        // Kept aside, not deleted: it may only be damaged.
+                        File.Move(File_, File_ + ".rejected", true);
+                        Plugin.Logger.LogWarning("Co-op records file was changed or damaged; moved to " + File_ + ".rejected");
+                        SideLog.Add(Phrase.RecordsRejected, 10);
+                    }
+                }
+                else if (File.Exists(OldFile))
+                {
+                    // The plain-text file of 0.2 and earlier is taken over once.
+                    Keep(File.ReadAllText(OldFile));
+                    if (Save()) File.Delete(OldFile);
                 }
             }
-            catch (Exception e) { Plugin.Logger.LogError("Reading co-op records: " + e.Message); }
+            catch (Exception e)
+            {
+                // Saving now could replace records that are only unreadable for the moment.
+                canSave = false;
+                Plugin.Logger.LogError("Reading co-op records: " + e.Message);
+            }
         }
 
-        static void Save()
+        static void Keep(string text)
         {
+            foreach (var (boss, level, best) in RecordVault.Parse(text)) own[(boss, level)] = new GuardedTimes(best);
+        }
+
+        static bool Save()
+        {
+            if (!canSave) return false;
             try
             {
                 var lines = new List<string>();
                 foreach (var entry in own)
-                {
-                    var line = entry.Key.Item1 + "\t" + entry.Key.Item2;
-                    foreach (var t in entry.Value) line += "\t" + t.ToString(CultureInfo.InvariantCulture);
-                    lines.Add(line);
-                }
-                File.WriteAllLines(File_, lines);
+                    if (entry.Value.TryRead(out var times)) lines.Add(RecordVault.Line(entry.Key.Item1, entry.Key.Item2, times));
+                // Written beside and then renamed, so that a crash cannot leave half a file.
+                File.WriteAllBytes(File_ + ".tmp", RecordVault.Seal(string.Join("\n", lines)));
+                File.Move(File_ + ".tmp", File_, true);
+                return true;
             }
-            catch (Exception e) { Plugin.Logger.LogError("Saving co-op records: " + e.Message); }
+            catch (Exception e)
+            {
+                Plugin.Logger.LogError("Saving co-op records: " + e.Message);
+                return false;
+            }
         }
 
         static string Time_(float seconds)
@@ -200,8 +262,9 @@ namespace CoopTool
                 banners.Add((teleporter, banner));
                 if (!blue.Contains(banner.GetInstanceID())) continue;
                 Paint(banner, true);
-                var records = Guest ? hosts : own;
-                records.TryGetValue(boss, out var t);
+                float[] t;
+                if (Guest) hosts.TryGetValue(boss, out t);
+                else t = Read(boss);
                 banner.Set(new[] { Time_(t?[0] ?? 0), Time_(t?[1] ?? 0), Time_(t?[2] ?? 0) });
             }
         }
@@ -276,7 +339,7 @@ namespace CoopTool
             prompt.gameObject.SetActive(true);
             var icon = InputManager.Instance != null
                 ? NSP.PCPlayingKeyViewer.BuildActionKeyText(key, InputManager.Instance.InputType) : "";
-            var words = icon + " " + Word(Plugin.Language, shared);
+            var words = icon + " " + Loc.T(shared ? Phrase.SoloTimes : Phrase.CoopTimes);
             if (words != prompted)
             {
                 prompted = words;
@@ -310,13 +373,6 @@ namespace CoopTool
             if (camera != null) at.y = Mathf.Min(at.y, camera.transform.position.y + camera.orthographicSize - 0.3f);
             return at;
         }
-
-        static string Word(string language, bool shared) =>
-            language.StartsWith("Russian") ? (shared ? "Соло-рекорды" : "Кооп-рекорды") :
-            language.StartsWith("Korean") ? (shared ? "솔로 기록" : "협동 기록") :
-            language.StartsWith("Japanese") ? (shared ? "ソロ記録" : "協力記録") :
-            language.StartsWith("Chinese") ? (shared ? "单人记录" : "合作记录") :
-            (shared ? "Solo times" : "Co-op times");
 
         [HarmonyPatch(typeof(NSP.PlayerInteractor), "InteractActive")]
         [HarmonyPrefix]

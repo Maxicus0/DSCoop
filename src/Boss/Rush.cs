@@ -79,7 +79,7 @@ namespace CoopTool
             if (!keys.TryGetValue(id, out var key))
             {
                 Plugin.Logger.LogWarning("Boss rush: unknown teleporter.");
-                Say("Re-enter the room and try again", 4);
+                Say(Phrase.ReenterRoom, 4);
                 return false;
             }
             var invite = new Invite
@@ -102,7 +102,7 @@ namespace CoopTool
         {
             if (string.IsNullOrEmpty(invite.Key))
             {
-                if (theirs != null && theirs.Value.Id == invite.Id && theirs.Value.From == invite.From) { theirs = null; HidePanel(); Say("Boss rush cancelled", 4); }
+                if (theirs != null && theirs.Value.Id == invite.Id && theirs.Value.From == invite.From) { theirs = null; HidePanel(); Say(Phrase.RushCancelled, 4); }
                 return;
             }
             if (invite.Go)
@@ -110,7 +110,7 @@ namespace CoopTool
                 if (!accepted || theirs == null || theirs.Value.Id != invite.Id || theirs.Value.From != invite.From) return;
                 theirs = null;
                 HidePanel();
-                if (SceneManager.GetActiveScene().name != Room || !Start(invite)) Say("Could not start: see the log", 5);
+                if (SceneManager.GetActiveScene().name != Room || !Start(invite)) Say(Phrase.CouldNotStart, 5);
                 return;
             }
             Plugin.Logger.LogInfo($"Boss rush: invited ({invite.Key}, theme {invite.Theme}, level {invite.Level})");
@@ -130,7 +130,7 @@ namespace CoopTool
         {
             if (mine == null || mine.Value.Id != answer.Id) return;
             var invite = mine.Value;
-            if (!answer.Yes) { Cancel(); Say($"{Names.Of(answer.From)} declined", 4); return; }
+            if (!answer.Yes) { Cancel(); Say(Phrase.Declined, 4, Names.Later(answer.From)); return; }
             waiting.Remove(answer.From);
             redraw = 0;
         }
@@ -143,7 +143,7 @@ namespace CoopTool
             Ask?.Invoke(invite);
             mine = null;
             HidePanel();
-            if (!Start(invite)) Say("Could not start: see the log", 5);
+            if (!Start(invite)) Say(Phrase.CouldNotStart, 5);
         }
 
         internal static void Left(byte id)
@@ -156,7 +156,7 @@ namespace CoopTool
         {
             if (SceneManager.GetActiveScene().name != Room)
             {
-                Say("Go to the boss rush room, then press Y", 3);
+                Say(Phrase.GoToRushRoom, 3);
                 return;
             }
             accepted = true;
@@ -285,9 +285,9 @@ namespace CoopTool
             Together = false;
         }
 
-        static void Say(string words, float seconds)
+        static void Say(Phrase phrase, float seconds, params object[] args)
         {
-            SideLog.Add(words, seconds);
+            SideLog.Add(phrase, seconds, args);
         }
 
         static void HidePanel()
@@ -317,7 +317,7 @@ namespace CoopTool
                     accepted = false;
                 }
                 HidePanel();
-                Say("Boss rush cancelled", 4);
+                Say(Phrase.RushCancelled, 4);
                 return;
             }
             var keyboard = Keyboard.current;
@@ -340,7 +340,7 @@ namespace CoopTool
             }
             else if (free && keyboard.nKey.wasPressedThisFrame) { Cancel(); HidePanel(); return; }
             else if (waiting.Count == 0 && (SharedClear.Ready || now >= until)) { Go(); return; }
-            else if (now >= until) { Cancel(); Say("No answer", 4); return; }
+            else if (now >= until) { Cancel(); Say(Phrase.NoAnswer, 4); return; }
 
             if (now < redraw) return;
             redraw = now + 1;
@@ -351,16 +351,10 @@ namespace CoopTool
             else Prompt.Show($"{waiting_}  ({left})", ("N", cancel));
         }
 
-        internal static (string Join, string Waiting, string Accept, string Decline, string Cancel) Words()
-        {
-            var language = Plugin.Language;
-            return
-                language.StartsWith("Russian") ? ("Босс-раш?", "Ждём игроков...", "Принять", "Отклонить", "Отмена") :
-                language.StartsWith("Korean") ? ("보스 러시?", "다른 플레이어를 기다리는 중...", "수락", "거절", "취소") :
-                language.StartsWith("Japanese") ? ("ボスラッシュ？", "他のプレイヤーを待っています...", "参加", "断る", "キャンセル") :
-                language.StartsWith("Chinese") ? ("Boss Rush？", "等待其他玩家...", "接受", "拒绝", "取消") :
-                ("Boss rush?", "Waiting for the others...", "Accept", "Decline", "Cancel");
-        }
+        internal static (string Join, string Waiting, string Accept, string Decline, string Cancel) Words() =>
+            (Loc.T(Phrase.RushQuestion), Loc.T(Phrase.Waiting), Loc.T(Phrase.Accept), Loc.T(Phrase.Decline), Loc.T(Phrase.Cancel));
+
+        internal static void Redraw() => redraw = 0;
 
         internal static void Clear()
         {

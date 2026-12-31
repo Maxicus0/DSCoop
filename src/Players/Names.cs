@@ -7,7 +7,19 @@ namespace CoopTool
         const int Longest = 24;
         static readonly Dictionary<byte, string> nicknames = new();
 
-        internal static string Of(byte id) => nicknames.TryGetValue(id, out var name) ? name : $"Player {id + 1}";
+        internal static string Of(byte id) => Later(id).ToString();
+
+        // For text that stays on screen: keeps the nickname after the player has left,
+        // and words "Player N" in whatever the language is when it is drawn.
+        internal static object Later(byte id) => new Named(id, nicknames.TryGetValue(id, out var name) ? name : null);
+
+        sealed class Named
+        {
+            readonly byte id;
+            readonly string nickname;
+            public Named(byte id, string nickname) { this.id = id; this.nickname = nickname; }
+            public override string ToString() => nickname ?? Loc.T(Phrase.PlayerNumber, id + 1);
+        }
 
         internal static string Clean(string name)
         {

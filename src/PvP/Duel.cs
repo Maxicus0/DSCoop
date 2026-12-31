@@ -121,7 +121,9 @@ namespace CoopTool
 
         static void Send(byte kind, byte number) => link?.Send(new Cue { Scene = SceneManager.GetActiveScene().name, Kind = kind, Number = number, Power = outgoing });
 
-        static bool Here => PracticeManager.Instance != null;
+        internal static bool Here => PracticeManager.Instance != null;
+
+        internal static bool Idle => rules.Now == DuelRules.Phase.Idle;
 
         internal static bool Owns(byte kind) => kind >= DuelRules.Challenge && (kind <= Loadout || (kind >= DuelRules.TimeUp && kind <= DuelRules.Drawn));
 
@@ -182,11 +184,11 @@ namespace CoopTool
             if (fallen) LieDown();
             if (keyboard != null && !Chat.Open && !fallen)
             {
-                if (keyboard.f4Key.wasPressedThisFrame)
+                if (Controls.DuelPressed(keyboard))
                 {
                     if (rules.Now != DuelRules.Phase.Idle) rules.Stop(link.Me);
                     else if (Here) rules.Ask(link.Me, link.Players);
-                    else SideLog.Add("Duels are in the training room", 4);
+                    else SideLog.Add(Phrase.DuelsInTraining, 4);
                 }
                 else if (rules.Now == DuelRules.Phase.Asked)
                 {
@@ -200,7 +202,7 @@ namespace CoopTool
             if (rules.Now == DuelRules.Phase.Idle || rules.Now == DuelRules.Phase.Duelling) return;
 
             float now = Time.unscaledTime;
-            if (now >= until) { rules.Stop(link.Me); SideLog.Add("No answer to the duel", 4); return; }
+            if (now >= until) { rules.Stop(link.Me); SideLog.Add(Phrase.DuelNoAnswer, 4); return; }
             if (now < redraw) return;
             redraw = now + 0.5f;
             Draw(Mathf.CeilToInt(until - now));
@@ -217,10 +219,10 @@ namespace CoopTool
             {
                 if (before == DuelRules.Phase.Duelling)
                 {
-                    SideLog.Add(rules.Won ? $"You defeated {Names.Of(rules.Other)}" : rules.Tied ? "Time is up: a draw" :
-                        fallen ? "You were defeated" : "The duel is over", 4);
+                    SideLog.Add(rules.Won ? Phrase.YouWon : rules.Tied ? Phrase.DuelDraw :
+                        fallen ? Phrase.YouLost : Phrase.DuelOver, 4, Names.Later(rules.Other));
                 }
-                else SideLog.Add("Duel cancelled", 4);
+                else SideLog.Add(Phrase.DuelCancelled, 4);
                 return;
             }
             scene = here;
@@ -251,7 +253,7 @@ namespace CoopTool
                 ends = Time.unscaledTime + Length;
                 expired = false;
                 shots.Clear();
-                SideLog.Add($"Duel with {Names.Of(rules.Other)}. F4 ends it", 6);
+                SideLog.Add(Phrase.DuelStarted, 6, Names.Later(rules.Other));
             }
         }
 
@@ -314,18 +316,14 @@ namespace CoopTool
         static void Draw(int left)
         {
             var words = Rush.Words();
-            var language = Plugin.Language;
-            var question =
-                language.StartsWith("Russian") ? "Дуэль?" :
-                language.StartsWith("Korean") ? "결투?" :
-                language.StartsWith("Japanese") ? "決闘？" :
-                language.StartsWith("Chinese") ? "决斗？" :
-                "Duel?";
+            var question = Loc.T(Phrase.DuelQuestion);
             shown = true;
             if (rules.Now == DuelRules.Phase.Asked)
                 Prompt.Show($"{Names.Of(rules.Other)}: {question}  ({left})", ("Y", words.Accept), ("N", words.Decline));
-            else Prompt.Show($"{words.Waiting}  ({left})", ("F4", words.Cancel));
+            else Prompt.Show($"{words.Waiting}  ({left})", (Controls.DuelKey(), words.Cancel));
         }
+
+        internal static void Redraw() => redraw = 0;
 
         static void Hide()
         {

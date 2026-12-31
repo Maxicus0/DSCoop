@@ -32,8 +32,11 @@ namespace CoopTool
                     Window.LoadFontsFor(word);
                     bool alone = answers.Length == 1;
                     var pivot = new Vector2(alone ? 0.5f : i == 0 ? 1 : 0, 0.5f);
-                    var picture = Picture(key);
-                    Place(i + 1, picture == null ? $"[{key}] {word}" : word, pivot, alone ? 0 : i == 0 ? -20 : 20, 0.21f);
+                    // A key is a name such as "Y", a ready picture tag, or empty when nothing is bound.
+                    bool tag = key.StartsWith("<");
+                    var picture = tag || key.Length == 0 ? null : Picture(key);
+                    var text = picture != null || key.Length == 0 ? word : tag ? $"{key} {word}" : $"[{key}] {word}";
+                    Place(i + 1, text, pivot, alone ? 0 : i == 0 ? -20 : 20, 0.21f);
                     Beside(i, picture);
                 }
             }
@@ -44,6 +47,9 @@ namespace CoopTool
         {
             if (root != null) root.SetActive(false);
         }
+
+        // The game may use another font in another language.
+        internal static void Restyle() => styled = false;
 
         static Sprite Picture(string key)
         {
@@ -118,6 +124,7 @@ namespace CoopTool
                 {
                     line.font = labels[0].font;
                     line.fontSharedMaterial = labels[0].fontSharedMaterial;
+                    line.spriteAsset = labels[0].spriteAsset;
                 }
                 styled = true;
                 return;

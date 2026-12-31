@@ -101,7 +101,7 @@ namespace CoopTool
                 tally.Cancel(cue.Scene, cue.Number);
                 if (cue.Scene != scene || cue.Number != number) return;
                 Hide();
-                SideLog.Add($"{Names.Of(cue.From)} declined the skip", 4);
+                SideLog.Add(Phrase.SkipDeclined, 4, Names.Later(cue.From));
             }
         }
 
@@ -139,6 +139,8 @@ namespace CoopTool
             }
         }
 
+        internal static void Redraw() => redraw = 0;
+
         static void Ask(int count)
         {
             float now = Time.unscaledTime;
@@ -150,19 +152,13 @@ namespace CoopTool
                 if (!agreed && keyboard.yKey.wasPressedThisFrame) { Press(); redraw = 0; return; }
                 if (keyboard.nKey.wasPressedThisFrame) { Decline(); return; }
             }
-            if (now >= until) { Decline(); SideLog.Add("No answer to the skip", 4); return; }
+            if (now >= until) { Decline(); SideLog.Add(Phrase.SkipNoAnswer, 4); return; }
             if (now < redraw) return;
             redraw = now + 0.5f;
             shown = true;
             int left = Mathf.CeilToInt(until - now);
             var words = Rush.Words();
-            var language = Plugin.Language;
-            var question =
-                language.StartsWith("Russian") ? "Пропустить сцену?" :
-                language.StartsWith("Korean") ? "컷신을 건너뛸까요?" :
-                language.StartsWith("Japanese") ? "ムービーをスキップ？" :
-                language.StartsWith("Chinese") ? "跳过过场动画？" :
-                "Skip cutscene?";
+            var question = Loc.T(Phrase.SkipQuestion);
             if (agreed) Prompt.Show($"{words.Waiting}  {count}/{needed.Count}  ({left})", ("N", words.Cancel));
             else Prompt.Show($"{question}  ({left})", ("Y", words.Accept), ("N", words.Decline));
         }

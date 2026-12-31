@@ -26,7 +26,7 @@ namespace CoopTool
                 shown = name;
                 Window.LoadFontsFor(name);
                 foreach (var text in texts) text.text = name;
-                width = texts[0].GetPreferredValues(name).x + 2 * Edge;
+                width = texts[0].GetPreferredValues(texts[0].text).x + 2 * Edge;
             }
             return width;
         }

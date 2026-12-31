@@ -5,6 +5,6 @@
     <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\src\Network\*.cs;..\src\Players\Motion.cs;..\src\Players\NameLayout.cs;..\src\UI\Translator.cs;..\src\UI\DamageShare.cs;..\src\Boss\SkipTally.cs;..\src\PvP\DuelRules.cs" />
+    <Compile Include="..\src\Network\*.cs;..\src\Players\Motion.cs;..\src\Players\NameLayout.cs;..\src\Players\Names.cs;..\src\Players\LaunchName.cs;..\src\UI\Loc.cs;..\src\Boss\RecordVault.cs;..\src\Boss\ClockGuard.cs;..\src\UI\Translator.cs;..\src\UI\DamageShare.cs;..\src\Boss\SkipTally.cs;..\src\PvP\DuelRules.cs" />
   </ItemGroup>
 </Project>

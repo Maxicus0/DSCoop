@@ -25,7 +25,7 @@ namespace CoopTool
             if (GameManager.Instance.nowChar != fighter)
             {
                 rules.Stop(link.Me);
-                SideLog.Add("Duel ended: the character changed", 4);
+                SideLog.Add(Phrase.DuelCharacterChanged, 4);
                 return;
             }
             if (Time.unscaledTime < report) return;
@@ -92,7 +92,7 @@ namespace CoopTool
         static bool Unlocked()
         {
             if (equalizing || preparing > 0 || rules.Now != DuelRules.Phase.Duelling) return true;
-            SideLog.Add("Locked during a duel", 2);
+            SideLog.Add(Phrase.DuelLocked, 2);
             return false;
         }
 

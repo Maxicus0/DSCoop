@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using CoopTool;
 
@@ -28,6 +29,91 @@ Check(clear, "name layout");
 
 var dice = new Random(2);
 Func<bool> lose = () => dice.Next(5) == 0;
+// Steam: two friends and a stranger, with no local network. Sessions must be accepted before anything arrives.
+{
+    var steam = new FakeSteamNet();
+    var a = steam.User(76561198000000001); var b = steam.User(76561198000000002); var c = steam.User(76561198000000003);
+    a.Friend(b);
+    var owner = Link.Host(0, a, false);
+    var friend = Link.Join("", 0, b, false);
+    var stranger = Link.Join("76561198000000001", 0, c, false);
+    var said = new List<string>();
+    friend.LineArrived = l => said.Add(l.Text);
+    var every = new[] { owner, friend, stranger };
+    for (long t = 10000; t < 16000; t += 100) foreach (var link in every) link.Poll(t);
+    Check(friend.Connected && owner.Players.Count == 1, "a Steam friend joins without an address");
+    Check(!stranger.Connected, "someone who is not a friend cannot join through Steam");
+    owner.Send(new Line { Text = "over steam" });
+    for (long t = 16000; t < 17000; t += 100) foreach (var link in every) link.Poll(t);
+    Check(said.Count == 1 && said[0] == "over steam", "a message arrives once through Steam");
+    owner.Dispose();
+    friend.Poll(17100);
+    Check(!friend.Connected, "the Steam host leaving is noticed at once");
+    friend.Dispose(); stranger.Dispose();
+}
+
+// Public and private rooms: a stranger is someone who is not on the other's friends list.
+foreach (var (hostOpen, joinOpen, joins) in new[] { (true, true, true), (true, false, false), (false, true, false), (false, false, false) })
+{
+    var steam = new FakeSteamNet();
+    var a = steam.User(76561198000000001); var c = steam.User(76561198000000003);
+    var owner = Link.Host(0, a, false, hostOpen);
+    var stranger = Link.Join("76561198000000001", 0, c, false, joinOpen);
+    for (long t = 10000; t < 16000; t += 100) { owner.Poll(t); stranger.Poll(t); }
+    Check(stranger.Connected == joins && owner.Players.Count == (joins ? 1 : 0),
+        $"stranger, host {(hostOpen ? "public" : "private")}, joiner {(joinOpen ? "public" : "private")}: {(joins ? "joins" : "stays out")}");
+    stranger.Dispose(); owner.Dispose();
+    Check(!a.Listening && !c.Listening, "Steam requests are no longer heard after disconnecting");
+}
+
+// Going back to private shuts out a stranger whose Steam session was accepted while public.
+{
+    var steam = new FakeSteamNet();
+    var a = steam.User(76561198000000001); var c = steam.User(76561198000000003);
+    var owner = Link.Host(0, a, false, true);
+    var stranger = Link.Join("76561198000000001", 0, c, false, true);
+    for (long t = 10000; t < 13000; t += 100) { owner.Poll(t); stranger.Poll(t); }
+    owner.Dispose(); stranger.Poll(13100);
+    owner = Link.Host(0, a, false);
+    for (long t = 14000; t < 20000; t += 100) { owner.Poll(t); stranger.Poll(t); }
+    Check(owner.Players.Count == 0 && !stranger.Connected, "a private room ignores a stranger from an earlier public one");
+    stranger.Dispose(); owner.Dispose();
+}
+
+// Public and private changed while connected: those already in stay, only newcomers are affected.
+{
+    var steam = new FakeSteamNet();
+    var a = steam.User(76561198000000001); var c = steam.User(76561198000000003); var d = steam.User(76561198000000004);
+    var owner = Link.Host(0, a, false, true);
+    var stranger = Link.Join("76561198000000001", 0, c, false, true);
+    for (long t = 10000; t < 13000; t += 100) { owner.Poll(t); stranger.Poll(t); }
+    owner.SetOpen(false);
+    var late = Link.Join("76561198000000001", 0, d, false, true);
+    for (long t = 13000; t < 40000; t += 100) { owner.Poll(t); stranger.Poll(t); late.Poll(t); }
+    Check(stranger.Connected && owner.Players.Count == 1 && !late.Connected,
+        "going private keeps a stranger who is in and shuts out a new one");
+    owner.SetOpen(true);
+    for (long t = 40000; t < 43000; t += 100) { owner.Poll(t); stranger.Poll(t); late.Poll(t); }
+    Check(late.Connected && owner.Players.Count == 2, "going public while hosting lets a stranger in");
+    late.Dispose(); stranger.Dispose(); owner.Dispose();
+}
+
+// Both ways at once: one friend reachable by network and Steam counts as one player.
+{
+    var steam = new FakeSteamNet();
+    var a = steam.User(76561198000000001); var b = steam.User(76561198000000002);
+    a.Friend(b);
+    var owner = Link.Host(27989, a);
+    var friend = Link.Join("127.0.0.1", 27989, b);
+    var said = new List<string>();
+    friend.LineArrived = l => said.Add(l.Text);
+    for (long t = 10000; t < 15000; t += 100) { owner.Poll(t); friend.Poll(t); System.Threading.Thread.Sleep(2); }
+    owner.Send(new Line { Text = "once" });
+    for (long t = 15000; t < 17000; t += 100) { owner.Poll(t); friend.Poll(t); System.Threading.Thread.Sleep(2); }
+    Check(friend.Connected && owner.Players.Count == 1 && said.Count == 1, "network and Steam together make one player");
+    owner.Dispose(); friend.Dispose();
+}
+
 var host = Link.Host(27991);
 var first = Link.Join("127.0.0.1", 27991);
 var second = Link.Join("127.0.0.1", 27991);
@@ -253,5 +339,106 @@ Check(All(idle, idle, idle) && duels[0].Won && !duels[1].Won, "a fall ends the d
 duels[0].Strike(); Deliver();
 Check(hurts == 1, "no damage after the duel");
 
+
+foreach (var (phrase, words) in Loc.Table)
+{
+    static string Holes(string text) => string.Join("", System.Text.RegularExpressions.Regex.Matches(text, @"\{\d\}").Select(m => m.Value).OrderBy(v => v));
+    Check(words.Length >= 3 && words.All(w => w.Length > 0 && Holes(w) == Holes(words[0])), $"{phrase} is worded in all three languages");
+}
+Check(Loc.Table.Count == Enum.GetValues<Phrase>().Length, "every phrase is in the table");
+Check(Loc.Column("Русский") == 1 && Loc.Column("Russian") == 1 && Loc.Column("Spanish") == 0 && Loc.Column(null) == 0, "language names");
+Check(Loc.Resolve("", "العربية", true) == "Arabic" && Loc.Resolve("", "العربية", false) == "English"
+    && Loc.Resolve("ru", "Русский", true) == "Russian" && Loc.Resolve("ko", "Korean", false) == "Korean",
+    "Arabic only with DSTranslator");
+var who = Names.Later(1);
+Loc.Language = "Arabic";
+Check(Loc.T(Phrase.HasJoined, who) == "انضم اللاعب 2", "a kept message turns Arabic");
+Loc.Language = "Russian";
+Check(Loc.T(Phrase.HasJoined, who) == "Игрок 2 теперь в игре", "a kept message follows the language");
+Loc.Language = "English";
+Check(Loc.T(Phrase.HasJoined, who) == "Player 2 has joined", "and switches back");
+Check(LaunchName.From("\"C:\\Games\\DUNGEON SLASHER\\game.exe\" -coopnick \"Second Player\"") == "Second Player"
+    && LaunchName.From("game.exe -coopnick Second Player -other") == "Second Player"
+    && LaunchName.From("game.exe -coopnick=Боб") == "Боб"
+    && LaunchName.From("game.exe") == "" && LaunchName.From("game.exe -coopnick") == "", "the nickname in the launch arguments");
+
+const string table = "B001\t2\t61.5\t70\t0";
+var sealedFile = RecordVault.Seal(table);
+Check(RecordVault.Open(sealedFile) == table && !System.Text.Encoding.UTF8.GetString(sealedFile).Contains("B001"), "records are encrypted and read back");
+bool caught = true;
+for (int i = 0; i < sealedFile.Length; i++)
+{
+    var changed = (byte[])sealedFile.Clone();
+    changed[i] ^= 1;
+    caught &= RecordVault.Open(changed) == null;
+}
+Check(caught && RecordVault.Open(sealedFile[..^1]) == null && RecordVault.Open(System.Text.Encoding.UTF8.GetBytes(table)) == null,
+    "any changed, cut or plain file is rejected");
+var parsed = RecordVault.Parse("B001\t2\t-5\tNaN\t70\nbroken").ToList();
+Check(parsed.Count == 1 && parsed[0].Best.SequenceEqual(new float[] { 0, 0, 70 }), "impossible times are dropped");
+var guarded = new GuardedTimes(new[] { 61.5f, 70f, 0f });
+Check(guarded.TryRead(out var kept) && kept[0] == 61.5f, "guarded times read back");
+var cells = (int[])typeof(GuardedTimes).GetField("masked", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(guarded);
+Check(cells[0] != BitConverter.SingleToInt32Bits(61.5f), "times are not in memory as numbers");
+cells[0] ^= 4;
+Check(!guarded.TryRead(out _), "a change in memory is noticed");
+var guard = new ClockGuard();
+for (int i = 0; i <= 100; i++) guard.Tick(i * 0.1, 1000 + i * 0.1);
+Check(!guard.Tripped, "a normal clock passes");
+for (int i = 0; i <= 100; i++) guard.Tick(10 + i * 0.05, 1010 + i * 0.1);
+Check(guard.Tripped, "a slowed timer is noticed");
+guard.Reset();
+for (int i = 0; i <= 100; i++) guard.Tick(i * 0.2, 2000 + i * 0.1);
+Check(guard.Tripped, "a fast timer is noticed");
+guard.Reset();
+guard.Tick(0, 0); guard.Tick(60, 60); guard.Tick(61, 3661); guard.Tick(62, 3662);
+Check(!guard.Tripped, "sleep or a clock change is not cheating");
+
 Console.WriteLine(failed == 0 ? "All passed." : $"{failed} failed.");
 return failed;
+
+sealed class FakeSteamNet
+{
+    readonly Dictionary<ulong, FakeSteam> users = new();
+    public FakeSteam User(ulong id) => users[id] = new FakeSteam(this, id);
+
+    public sealed class FakeSteam : ISteam
+    {
+        readonly FakeSteamNet net;
+        readonly HashSet<ulong> friends = new(), accepted = new();
+        readonly Queue<(ulong, byte[])> inbox = new(), waiting = new();
+        public ulong Me { get; }
+        public FakeSteam(FakeSteamNet net, ulong me) { this.net = net; Me = me; }
+        public void Friend(FakeSteam other) { friends.Add(other.Me); other.friends.Add(Me); }
+        public IEnumerable<ulong> Friends() => friends;
+        public bool IsFriend(ulong id) => friends.Contains(id);
+        public bool PlaysThisGame(ulong id) => true;
+        public bool Listening { get; private set; }
+        readonly Queue<ulong> requests = new();
+        public void Listen(bool anyone) { Listening = anyone; requests.Clear(); }
+        public bool TryRequest(out ulong from) => requests.TryDequeue(out from);
+        public void Accept(ulong id)
+        {
+            for (int i = waiting.Count; i > 0; i--)
+            {
+                var one = waiting.Dequeue();
+                if (one.Item1 == id) { accepted.Add(id); inbox.Enqueue(one); }
+                else waiting.Enqueue(one);
+            }
+        }
+        public void Send(ulong to, byte[] packet)
+        {
+            accepted.Add(to);
+            var other = net.users[to];
+            if (!other.accepted.Contains(Me) && other.Listening) other.requests.Enqueue(Me);
+            (other.accepted.Contains(Me) ? other.inbox : other.waiting).Enqueue((Me, (byte[])packet.Clone()));
+        }
+        public bool TryReceive(out ulong from, out byte[] packet)
+        {
+            from = 0; packet = null;
+            if (inbox.Count == 0) return false;
+            (from, packet) = inbox.Dequeue();
+            return true;
+        }
+    }
+}

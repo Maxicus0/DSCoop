@@ -32,6 +32,7 @@ namespace CoopTool
         [HarmonyPostfix]
         static void After(Monster __instance, (int Hp, int Raw) __state)
         {
+            if (Plugin.HitLog.Value) HitLog.Note(__instance, __state.Raw, applying);
             if (applying || Dealt == null || HostsOwn) return;
             int now = __instance.currentHp;
             if (now <= 0) taken.Remove(__instance.GetInstanceID());

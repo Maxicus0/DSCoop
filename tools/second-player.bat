@@ -1,5 +1,11 @@
 @echo off
 setlocal
+rem Keep this file in UTF-8, so that names in other alphabets arrive intact.
+chcp 65001 >nul
+
+rem Nicknames. Change the text after = (no quotation marks inside). Empty: use the config file.
+set "NICK2=NotMaxicus"
+
 set "SBIE=%ProgramFiles%\Sandboxie-Plus\Start.exe"
 set "BOX=CoopTest"
 set "GAME=D:\SteamLibrary\steamapps\common\DUNGEON SLASHER"
@@ -16,7 +22,10 @@ set "APPID="
 for %%f in ("%GAME%\..\..\appmanifest_*.acf") do findstr /m /i /c:"DUNGEON SLASHER" "%%f" >nul && for /f "tokens=2 delims=_" %%i in ("%%~nf") do set "APPID=%%i"
 if not defined APPID goto :noapp
 
-"%SBIE%" /box:%BOX% "%STEAM%" -applaunch %APPID%
+set "NAME2="
+if defined NICK2 set "NAME2=-coopnick "%NICK2%""
+
+"%SBIE%" /box:%BOX% "%STEAM%" -applaunch %APPID% %NAME2%
 exit /b 0
 
 :nosandbox
